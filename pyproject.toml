@@ -1,0 +1,90 @@
+[project]
+name = "junk-reader"
+version = "0.1.0"
+description = "Read rows from messy CSV, JSON, XML and SQL dumps, packed or not, as a stream, and tell every issue on the way"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Saifullah Jailani", email = "sjailani@berkeley.edu" }
+]
+requires-python = ">=3.12"
+keywords = [
+    "csv",
+    "json",
+    "xml",
+    "sql",
+    "dump",
+    "mysqldump",
+    "pg_dump",
+    "etl",
+    "data-cleaning",
+    "streaming",
+    "encoding",
+    "archive",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Database",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: Text Processing",
+    "Topic :: Utilities",
+    "Typing :: Typed",
+]
+dependencies = [
+    "backports.zstd>=1.0; python_version < '3.14'",
+    "chardet>=7.7.0",
+    "clevercsv>=0.8.5",
+    "libarchive-c>=5.3",
+    "lxml>=6.2.1",
+    "unidecode>=1.4.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+# The tests go in the sdist so that distributors can run them.
+source-include = ["tests/**", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"]
+source-exclude = ["**/.DS_Store", "**/.hypothesis"]
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.179.0",
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "pytest-bdd>=9.0.1",
+    "ruff==0.17.5",  # the same as mise.toml, so the format check agrees
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib --strict-markers"
+bdd_features_base_dir = "tests/features"
+
+[tool.ruff]
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PL", "C4", "PIE", "PT", "RET"]
+ignore = ["E501", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR2004"]
+
+[tool.mypy]
+files = ["src"]
+strict = true
+
+[[tool.mypy.overrides]]
+# None of these ship type hints, and backports.zstd is only installed before 3.14.
+module = ["libarchive", "libarchive.*", "lxml", "lxml.*", "backports", "backports.*"]
+ignore_missing_imports = true

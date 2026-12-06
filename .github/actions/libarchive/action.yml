@@ -1,0 +1,22 @@
+name: Install libarchive
+description: The C library that libarchive-c loads, on Linux, macOS or Windows.
+
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -q -y --no-install-recommends libarchive-dev
+    - if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        brew install libarchive
+        echo "LIBARCHIVE=$(brew --prefix libarchive)/lib/libarchive.dylib" >> "$GITHUB_ENV"
+    # No libarchive comes with Windows: conda-forge has one with all its formats.
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        & "$env:CONDA\Scripts\conda.exe" install --yes --quiet --override-channels -c conda-forge libarchive
+        "LIBARCHIVE=$env:CONDA\Library\bin\archive.dll" >> $env:GITHUB_ENV

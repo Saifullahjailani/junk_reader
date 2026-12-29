@@ -50,6 +50,13 @@ dependencies = [
     "unidecode>=1.4.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/Saifullahjailani/junk_reader"
+Repository = "https://github.com/Saifullahjailani/junk_reader"
+Issues = "https://github.com/Saifullahjailani/junk_reader/issues"
+Changelog = "https://github.com/Saifullahjailani/junk_reader/blob/master/CHANGELOG.md"
+Security = "https://github.com/Saifullahjailani/junk_reader/security/policy"
+
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14.0"]
 build-backend = "uv_build"

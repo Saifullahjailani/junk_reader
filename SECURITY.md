@@ -5,8 +5,8 @@ misbehave is a security problem, and we want to hear about it.
 
 ## Report a problem
 
-Please don't open a public issue. Use "Report a vulnerability" under the Security tab
-of the repository on GitHub (a private security advisory). Send:
+Please don't open a public issue. Report it privately at
+https://github.com/Saifullahjailani/junk_reader/security/advisories/new (a private security advisory). Send:
 
 - the file, or a small script that makes it
 - the version of junk_reader, Python and the OS

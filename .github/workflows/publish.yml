@@ -1,8 +1,8 @@
-name: Release
+name: Publish
 
 # Push a tag such as v0.1.0 to publish. PyPI trusts this workflow (trusted publishing),
 # so no token is kept anywhere: set it up once on PyPI for this repository, the
-# workflow "release.yml" and the environment "pypi".
+# workflow "publish.yml" and the environment "pypi".
 on:
   push:
     tags: ["v*"]

@@ -25,7 +25,7 @@ def ending(problem: ET.Element, lines: int = 12) -> str:
     return "\n".join(text.splitlines()[-lines:])
 
 
-# Windows writes cp1252 before Python 3.15, which can't hold every name
+# Whatever the runner's locale, every name can be printed
 sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
 
 by_feature: defaultdict[str, Counter[str]] = defaultdict(Counter)

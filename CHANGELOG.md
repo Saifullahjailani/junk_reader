@@ -35,7 +35,7 @@ What is in junk-reader, and what is planned. The format follows
 - A reader of another package that fails to load is left out with a warning.
 - `junk_reader.Tables` and `junk_reader.__version__`.
 - Type hints (`py.typed`).
-- Support for Python 3.12 to 3.15 on Linux, macOS and Windows. Without the system
+- Support for Python 3.12 to 3.15 on Linux and macOS. Without the system
   libarchive, junk-reader still imports, and only the formats that need it are
   refused.
 

@@ -10,8 +10,6 @@ You need [uv](https://docs.astral.sh/uv/) and the libarchive library:
 - macOS: the system has one, without lz4. For lz4 too, `brew install libarchive`
   and set `LIBARCHIVE` to `$(brew --prefix libarchive)/lib/libarchive.dylib`
 - Debian or Ubuntu: `sudo apt install libarchive13`
-- Windows: `conda install -c conda-forge libarchive`, then set `LIBARCHIVE` to the
-  path of `archive.dll`
 
 Then:
 
@@ -33,7 +31,7 @@ uv run ruff format --check .
 uv run mypy
 ```
 
-CI runs the same on Linux, macOS and Windows with Python 3.12 to 3.15, and once more
+CI runs the same on Linux and macOS with Python 3.12 to 3.15, and once more
 with the newest versions of every dependency that `pyproject.toml` allows.
 
 ## The rules of the code

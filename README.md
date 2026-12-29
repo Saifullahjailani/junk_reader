@@ -27,8 +27,6 @@ lzma or zstd, or in zip or tar. Two system programs add more:
   - Debian or Ubuntu: `sudo apt install libarchive13`
   - macOS: the system has one, without lz4. For lz4, `brew install libarchive` and set
     `LIBARCHIVE` to the path of its `libarchive.dylib`.
-  - Windows: `conda install -c conda-forge libarchive`, then set `LIBARCHIVE` to the
-    path of `archive.dll`.
 
   Without it, junk-reader still works, and only these formats are refused. A
   libarchive built without lz4 or lzma support refuses lz4 or lzip files: junk-reader

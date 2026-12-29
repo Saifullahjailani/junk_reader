@@ -2,7 +2,6 @@
 
 import csv
 import re
-import sys
 from collections import deque
 from collections.abc import Generator, Iterator
 from dataclasses import dataclass
@@ -24,7 +23,8 @@ from junk_reader.readers.csv.shapes import MOST_COLUMNS, ColumnShapes
 from junk_reader.records import CleanRow
 from junk_reader.text import MOJIBAKE_FIX, Line, trim, without_mojibake
 
-csv.field_size_limit(sys.maxsize)
+# The most a C long holds everywhere: on Windows it is 32 bits, and sys.maxsize overflows
+csv.field_size_limit(2**31 - 1)
 
 DELIMITERS = (",", ";", "\t", "|", ":")  # clevercsv would split emails at "@"
 SAMPLE_LINES = 200  # or fewer, of SAMPLE_MOST characters

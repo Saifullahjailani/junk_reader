@@ -1,8 +1,10 @@
 """Dumps that pg_dump made with -Fc. pg_restore writes them as SQL: it runs nothing."""
 
+import contextlib
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -35,6 +37,23 @@ def find_pg_restore() -> str:
             if found:
                 return found
     raise Refused(NEEDED)
+
+
+def _end(process: subprocess.Popen[bytes]) -> None:
+    """Kills it, and on Windows what it started too, such as the program that a
+    pg_restore.cmd runs, which would hold its output open."""
+    if sys.platform == "win32" and process.poll() is None:
+        root = os.environ.get("SYSTEMROOT", r"C:\Windows")
+        taskkill = os.path.join(root, "System32", "taskkill.exe")
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(
+                (taskkill, "/F", "/T", "/PID", str(process.pid)),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                check=False,
+            )
+    process.kill()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -87,7 +106,7 @@ class CustomDump(Source):
                     most = self.most_bytes
                     yield opened if most is None else start_of(opened, most)
                 finally:
-                    process.kill()  # when not all of it was read
+                    _end(process)  # when not all of it was read
                     text.stop()
 
 
@@ -112,7 +131,7 @@ class _Restored(Guarded):
             since = self._waiting
             if since is not None and time.monotonic() - since > STALL_SECONDS:
                 self._stalled = True
-                self._process.kill()
+                _end(self._process)
                 return
 
     def stop(self) -> None:

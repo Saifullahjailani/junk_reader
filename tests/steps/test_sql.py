@@ -186,17 +186,17 @@ def packed_dump(tmp_path: Path, reading: Any, packing: str) -> None:
 
 
 def put_pg_restore(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str, cmd_out: str = ""
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str
 ) -> None:
     """A pg_restore first on the PATH, that runs this Python, next to dump.sql. On
-    Windows a .cmd runs it, with `cmd_out` after its command."""
+    Windows a .cmd runs it."""
     (tmp_path / "dump.sql").write_bytes(CUSTOM_SQL.encode())
     code = tmp_path / "pg_restore.py"
     code.write_bytes((FAKE_START + script).encode())
     folder = tmp_path / "bin"
     folder.mkdir()
     if sys.platform == "win32":
-        launcher = f'@"{sys.executable}" "{code}" %*{cmd_out}\r\n'
+        launcher = f'@"{sys.executable}" "{code}" %*\r\n'
         (folder / "pg_restore.cmd").write_bytes(launcher.encode())
     else:
         program = folder / "pg_restore"
@@ -259,8 +259,7 @@ while True:
 def silent_pg_restore(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: int
 ) -> None:
-    # Else the Python that the .cmd runs would hold the pipe once the .cmd is killed
-    put_pg_restore(tmp_path, monkeypatch, f"time.sleep({seconds})\n", " >NUL")
+    put_pg_restore(tmp_path, monkeypatch, f"time.sleep({seconds})\n")
 
 
 @given(parsers.parse("reads wait at most {seconds:g} seconds for pg_restore"))
@@ -336,7 +335,7 @@ def took_less_than(reading: Any, seconds: int) -> None:
 @then("pg_restore has stopped")
 def pg_restore_stopped(tmp_path: Path) -> None:
     if sys.platform == "win32":
-        pytest.skip("a .cmd stands for pg_restore, and killing it leaves its Python")
+        pytest.skip("os.kill can't ask after a process on Windows: it ends it")
     pid = int((tmp_path / "pid").read_bytes())
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)

@@ -1,5 +1,9 @@
 # junk-reader
 
+[![CI](https://github.com/Saifullahjailani/junk_reader/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/Saifullahjailani/junk_reader/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14%20%7C%203.15-blue)](https://github.com/Saifullahjailani/junk_reader/blob/master/pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/Saifullahjailani/junk_reader/blob/master/LICENSE)
+
 Read rows from messy CSV, JSON, XML and SQL dumps, packed or not, as a stream, and
 tell every issue on the way. Nothing is lost: a value that can't be read as it is
 gets fixed and noted, and a row that can't be parsed is reported with its text.

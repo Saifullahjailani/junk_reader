@@ -1,7 +1,7 @@
 # Contributing
 
 Thanks for helping. Bug reports with a small file that shows the problem help the
-most. For a security problem, see [SECURITY.md](SECURITY.md) instead.
+most: open them at https://github.com/Saifullahjailani/junk_reader/issues. For a security problem, see [SECURITY.md](SECURITY.md) instead.
 
 ## Set up
 
@@ -16,6 +16,8 @@ You need [uv](https://docs.astral.sh/uv/) and the libarchive library:
 Then:
 
 ```bash
+git clone https://github.com/Saifullahjailani/junk_reader.git
+cd junk_reader
 uv sync
 ```
 

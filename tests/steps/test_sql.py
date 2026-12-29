@@ -19,7 +19,11 @@ from typing import Any
 from unittest import mock
 
 import hypothesis.strategies as st
-import libarchive
+
+try:
+    import libarchive
+except (ImportError, OSError, AttributeError, TypeError):  # no system libarchive
+    libarchive = None
 import pytest
 from hypothesis import given as holds
 from hypothesis import settings
@@ -131,6 +135,8 @@ def ascii_at_first(
 
 
 def by_libarchive(name: str, data: bytes, format_name: str) -> bytes:
+    if libarchive is None:
+        pytest.skip("the system libarchive is not installed")
     parts: list[bytes] = []
 
     def write(chunk: Any) -> int:

@@ -19,7 +19,11 @@ from typing import Any
 from unittest.mock import patch
 
 import hypothesis
-import libarchive
+
+try:
+    import libarchive
+except (ImportError, OSError, AttributeError, TypeError):  # no system libarchive
+    libarchive = None
 import pytest
 from hypothesis import strategies as st
 from pytest_bdd import given, parsers, scenarios, then, when
@@ -77,6 +81,8 @@ FIRST_LINES = {
 
 
 def by_libarchive(files: dict[str, bytes], format_name: str) -> bytes:
+    if libarchive is None:
+        pytest.skip("the system libarchive is not installed")
     parts: list[bytes] = []
 
     def take(data: Any) -> int:

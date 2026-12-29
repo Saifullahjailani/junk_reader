@@ -41,8 +41,13 @@ try:
     ]
 except junk_reader.Refused as error:
     out["error"] = str(error)
-peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-out["peak"] = peak if sys.platform == "darwin" else peak * 1024
+if sys.platform == "darwin":
+    out["peak"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+else:
+    # Linux keeps ru_maxrss across exec, so it holds the parent's; VmHWM starts anew
+    with open("/proc/self/status") as status:
+        kb = next(line for line in status if line.startswith("VmHWM:")).split()[1]
+    out["peak"] = int(kb) * 1024
 out["rows"] = rows
 print(json.dumps(out))
 """

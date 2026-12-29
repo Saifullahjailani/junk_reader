@@ -21,3 +21,4 @@ wheels/
 # Editors
 .vscode/
 .idea/
+report.xml

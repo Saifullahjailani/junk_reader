@@ -20,7 +20,10 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-import libarchive
+try:
+    import libarchive
+except (ImportError, OSError, AttributeError, TypeError):  # no system libarchive
+    libarchive = None
 import pytest
 from hypothesis import HealthCheck, settings
 from hypothesis import given as holds
@@ -89,6 +92,8 @@ def short_lines(monkeypatch: pytest.MonkeyPatch, count: int) -> None:
 
 
 def by_libarchive(files: dict[str, bytes], format_name: str) -> bytes:
+    if libarchive is None:
+        pytest.skip("the system libarchive is not installed")
     parts: list[bytes] = []
 
     def write(data: Any) -> int:

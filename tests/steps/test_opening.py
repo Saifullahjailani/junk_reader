@@ -18,12 +18,16 @@ import zipfile
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from typing import Any, BinaryIO
 
 import hypothesis
-import libarchive
+
+try:
+    import libarchive
+except (ImportError, OSError, AttributeError, TypeError):  # no system libarchive
+    libarchive = None
 import pytest
 from hypothesis import strategies as st
 from pytest_bdd import given, parsers, scenarios, then, when
@@ -55,15 +59,25 @@ _FORMATS = {"7z": "7zip", "cpio": "cpio_newc", "ar": "ar_svr4", "xar": "xar"}
 def by_libarchive(
     files: dict[str, bytes], format_name: str, filter_name: str = ""
 ) -> bytes:
+    if libarchive is None:
+        pytest.skip("the system libarchive is not installed")
     parts: list[bytes] = []
 
     def write(data: Any) -> int:
         parts.append(bytes(data))
         return len(data)
 
-    with libarchive.custom_writer(write, format_name, filter_name or None) as archive:
-        for name, data in files.items():
-            archive.add_file_from_memory(name, len(data), data)
+    try:
+        with libarchive.custom_writer(
+            write, format_name, filter_name or None
+        ) as archive:
+            for name, data in files.items():
+                archive.add_file_from_memory(name, len(data), data)
+    except libarchive.ArchiveError as error:
+        # Builds differ: Homebrew's has no xar, some have no lz4
+        if "must be set" in str(error) or "not supported" in str(error):
+            pytest.skip(f"this libarchive can't write {format_name} {filter_name}")
+        raise
     return b"".join(parts)
 
 
@@ -575,6 +589,8 @@ def cpio_entry(name: bytes, data: bytes, mode: int = 0o100644) -> bytes:
 
 @given("a cpio whose names are no UTF-8")
 def cpio_not_utf8(tmp_path: Path, reading: Any) -> None:
+    if libarchive is None:
+        pytest.skip("the system libarchive is not installed")
     data = (
         cpio_entry(b"caf\xe9.csv", b"x\n")
         + cpio_entry(b"caf\xe8.csv", CSV)
@@ -1009,21 +1025,33 @@ def lines_are(got: Got, lines: str) -> None:
 
 # Any bytes ----------------------------------------------------------------------------
 
-_BASES = {
-    **{name: compress(CSV) for name, (compress, _) in COMPRESSORS.items()},
-    **{kind: archive(kind, {**JUNK, "users.csv": CSV}) for kind in ("zip", "tar")},
-    **{kind: archive(kind, {**JUNK, "users.csv": CSV}) for kind in _FORMATS},
-    "zip of bz2": in_zip({"users.csv": CSV}, zipfile.ZIP_BZIP2),
-    "zip+cpio": packed("zip+cpio")[1],
-    "gzip+tar+gzip": packed("gzip+tar+gzip")[1],
-    "cpio.gz": pack_as("a.cpio.gz", {"users.csv": CSV}),
-}
+
+@cache
+def _bases() -> dict[str, bytes]:
+    """Made when first drawn. Those this libarchive can't write are left out."""
+    makers: dict[str, Callable[[], bytes]] = {
+        **{name: partial(compress, CSV) for name, (compress, _) in COMPRESSORS.items()},
+        **{
+            kind: partial(archive, kind, {**JUNK, "users.csv": CSV})
+            for kind in ("zip", "tar", *_FORMATS)
+        },
+        "zip of bz2": partial(in_zip, {"users.csv": CSV}, zipfile.ZIP_BZIP2),
+        "zip+cpio": lambda: packed("zip+cpio")[1],
+        "gzip+tar+gzip": lambda: packed("gzip+tar+gzip")[1],
+        "cpio.gz": partial(pack_as, "a.cpio.gz", {"users.csv": CSV}),
+    }
+    bases = {}
+    for name, make in makers.items():
+        with contextlib.suppress(pytest.skip.Exception):
+            bases[name] = make()
+    return bases
 
 
 @st.composite
 def any_bytes(draw: st.DrawFn) -> bytes:
     """An archive with bytes changed, put in, taken out or cut off."""
-    data = bytearray(_BASES[draw(st.sampled_from(sorted(_BASES)))])
+    bases = _bases()
+    data = bytearray(bases[draw(st.sampled_from(sorted(bases)))])
     for _ in range(draw(st.integers(0, 4))):
         at = draw(st.integers(0, len(data)))
         some = draw(st.binary(min_size=1, max_size=8))
@@ -1041,7 +1069,9 @@ def any_bytes(draw: st.DrawFn) -> bytes:
 
 @hypothesis.settings(max_examples=300, deadline=None, database=None)
 @hypothesis.given(
-    data=any_bytes() | st.binary(max_size=600) | st.sampled_from(list(_BASES.values()))
+    data=any_bytes()
+    | st.binary(max_size=600)
+    | st.deferred(lambda: st.sampled_from(list(_bases().values())))
 )
 def test_any_bytes_give_rows_or_refused(
     tmp_path_factory: pytest.TempPathFactory, data: bytes

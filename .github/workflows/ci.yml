@@ -60,7 +60,9 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: ${{ matrix.python }}
-      - run: uv run --locked pytest -q
+      - run: uv run --locked pytest -q --junitxml=report.xml
+      - if: failure()
+        run: uv run --no-project python .github/scripts/annotate.py report.xml
 
   latest-deps:
     name: tests (newest dependencies, ${{ matrix.python }})
@@ -78,7 +80,9 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       # The lock keeps known versions; users get the newest allowed ones.
-      - run: uv run --upgrade pytest -q
+      - run: uv run --upgrade pytest -q --junitxml=report.xml
+      - if: failure()
+        run: uv run --no-project python .github/scripts/annotate.py report.xml
 
   package:
     runs-on: ubuntu-latest

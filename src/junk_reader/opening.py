@@ -176,7 +176,7 @@ def _libarchive(what: str = "file") -> Any:
     """Imported when needed, as it loads the system's libarchive, which may be missing."""
     try:
         import libarchive  # noqa: PLC0415
-    except (ImportError, OSError, AttributeError) as error:
+    except (ImportError, OSError, AttributeError, TypeError) as error:
         raise Refused(
             f"the {what} can't be read without the libarchive library: install it (on "
             "Debian or Ubuntu, apt install libarchive13), or set LIBARCHIVE to its path "

@@ -61,8 +61,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: uv run --locked pytest -q --junitxml=report.xml
-      - if: failure()
-        run: uv run --no-project python .github/scripts/annotate.py report.xml
+      - if: always() && hashFiles('report.xml') != ''
+        run: uv run --no-project python .github/scripts/report.py report.xml
 
   latest-deps:
     name: tests (newest dependencies, ${{ matrix.python }})
@@ -81,8 +81,8 @@ jobs:
           python-version: ${{ matrix.python }}
       # The lock keeps known versions; users get the newest allowed ones.
       - run: uv run --upgrade pytest -q --junitxml=report.xml
-      - if: failure()
-        run: uv run --no-project python .github/scripts/annotate.py report.xml
+      - if: always() && hashFiles('report.xml') != ''
+        run: uv run --no-project python .github/scripts/report.py report.xml
 
   package:
     runs-on: ubuntu-latest

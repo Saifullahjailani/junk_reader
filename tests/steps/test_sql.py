@@ -9,6 +9,7 @@ import json
 import lzma
 import os
 import random
+import sys
 import tarfile
 import time
 import tracemalloc
@@ -45,6 +46,13 @@ COPY public.users (id, name) FROM stdin;
 2\tZoë
 \\.
 """
+# How each fake pg_restore starts: `here` is where dump.sql is
+FAKE_START = """import os, sys, time
+from pathlib import Path
+here = Path(__file__).parent
+out, err = sys.stdout.buffer, sys.stderr.buffer
+"""
+WRITES_SQL = 'out.write((here / "dump.sql").read_bytes())\n'
 DUMP = b"PGDMP\x01\x0e\x00 the rest"
 # Parts of random texts: every mark that means something in SQL
 PARTS = ["a", "'", '"', "\\", ";", "\n", ",", "(", ")", "),(", " -- ", "/*", "*/"]
@@ -69,7 +77,7 @@ def values_of(rows: list[dict[str, Any]]) -> list[list[Any]]:
 @given(parsers.parse('a file "{name}" with "{mark}" as a tab:'))
 def file_with_tabs(tmp_path: Path, reading: Any, name: str, mark: str, docstring: str):
     reading.path = tmp_path / name
-    reading.path.write_text(docstring.replace(mark, "\t") + "\n")
+    reading.path.write_bytes(f"{docstring.replace(mark, '\t')}\n".encode())
 
 
 @given(parsers.parse('a "{encoding}" file "{name}" holding {literal}'))
@@ -177,22 +185,31 @@ def packed_dump(tmp_path: Path, reading: Any, packing: str) -> None:
 # pg_restore ---------------------------------------------------------------------------
 
 
-def put_pg_restore(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str):
-    """A pg_restore first on the PATH, that is this script."""
+def put_pg_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str, cmd_out: str = ""
+) -> None:
+    """A pg_restore first on the PATH, that runs this Python, next to dump.sql. On
+    Windows a .cmd runs it, with `cmd_out` after its command."""
+    (tmp_path / "dump.sql").write_bytes(CUSTOM_SQL.encode())
+    code = tmp_path / "pg_restore.py"
+    code.write_bytes((FAKE_START + script).encode())
     folder = tmp_path / "bin"
     folder.mkdir()
-    program = folder / "pg_restore"
-    program.write_text(f"#!/bin/sh\n{script}\n")
-    program.chmod(0o755)
+    if sys.platform == "win32":
+        launcher = f'@"{sys.executable}" "{code}" %*{cmd_out}\r\n'
+        (folder / "pg_restore.cmd").write_bytes(launcher.encode())
+    else:
+        program = folder / "pg_restore"
+        launcher = f'#!/bin/sh\nexec "{sys.executable}" "{code}" "$@"\n'
+        program.write_bytes(launcher.encode())
+        program.chmod(0o755)
     monkeypatch.setenv("PATH", str(folder), prepend=os.pathsep)
 
 
 @given("a pg_restore that writes the dump as SQL")
 def pg_restore(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (tmp_path / "dump.sql").write_text(CUSTOM_SQL)
-    put_pg_restore(
-        tmp_path, monkeypatch, f'cat > "{tmp_path}/given"; cat "{tmp_path}/dump.sql"'
-    )
+    given = '(here / "given").write_bytes(sys.stdin.buffer.read())\n'
+    put_pg_restore(tmp_path, monkeypatch, given + WRITES_SQL)
 
 
 @given(
@@ -201,9 +218,8 @@ def pg_restore(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def failing_pg_restore(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, why: str
 ) -> None:
-    (tmp_path / "dump.sql").write_text(CUSTOM_SQL)
-    fails = f"echo one >&2; echo 'pg_restore: error: {why}' >&2; exit 1"
-    put_pg_restore(tmp_path, monkeypatch, f'cat "{tmp_path}/dump.sql"; {fails}')
+    fails = f'err.write(b"one\\npg_restore: error: {why}\\n")\nsys.exit(1)\n'
+    put_pg_restore(tmp_path, monkeypatch, WRITES_SQL + fails)
 
 
 @given("no pg_restore")
@@ -224,23 +240,27 @@ def nothing_unpacked(reading: Any) -> None:
 
 @given('a pg_restore in the current folder, which is on the PATH as "."')
 def pg_restore_here(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (tmp_path / "dump.sql").write_text(CUSTOM_SQL)
-    put_pg_restore(tmp_path, monkeypatch, f'cat "{tmp_path}/dump.sql"')
+    put_pg_restore(tmp_path, monkeypatch, WRITES_SQL)
     monkeypatch.chdir(tmp_path / "bin")
     monkeypatch.setenv("PATH", os.curdir)
 
 
 @given("a pg_restore that writes rows without end")
 def endless_pg_restore(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    rows = "echo 'COPY t (a) FROM stdin;'; exec yes 1"
-    put_pg_restore(tmp_path, monkeypatch, f'echo $$ > "{tmp_path}/pid"; {rows}')
+    script = """(here / "pid").write_bytes(b"%d" % os.getpid())
+out.write(b"COPY t (a) FROM stdin;\\n")
+while True:
+    out.write(b"1\\n" * 4096)
+"""
+    put_pg_restore(tmp_path, monkeypatch, script)
 
 
 @given(parsers.parse("a pg_restore that writes nothing for {seconds:d} seconds"))
 def silent_pg_restore(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: int
 ) -> None:
-    put_pg_restore(tmp_path, monkeypatch, f"exec sleep {seconds}")
+    # Else the Python that the .cmd runs would hold the pipe once the .cmd is killed
+    put_pg_restore(tmp_path, monkeypatch, f"time.sleep({seconds})\n", " >NUL")
 
 
 @given(parsers.parse("reads wait at most {seconds:g} seconds for pg_restore"))
@@ -252,9 +272,9 @@ def stall_seconds(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
 def talking_pg_restore(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: int, why: str
 ) -> None:
-    said = f"yes 'a warning' | head -c {size * 1000 * 1000} >&2"
-    fails = f"echo 'pg_restore: error: {why}' >&2; exit 1"
-    put_pg_restore(tmp_path, monkeypatch, f"{said}; {fails}")
+    said = f'err.write(b"a warning\\n" * {size * 100_000})\n'
+    fails = f'err.write(b"pg_restore: error: {why}\\n")\nsys.exit(1)\n'
+    put_pg_restore(tmp_path, monkeypatch, said + fails)
 
 
 @given(parsers.parse('a custom dump "{name}", {packing}'))
@@ -315,7 +335,9 @@ def took_less_than(reading: Any, seconds: int) -> None:
 
 @then("pg_restore has stopped")
 def pg_restore_stopped(tmp_path: Path) -> None:
-    pid = int((tmp_path / "pid").read_text())
+    if sys.platform == "win32":
+        pytest.skip("a .cmd stands for pg_restore, and killing it leaves its Python")
+    pid = int((tmp_path / "pid").read_bytes())
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
 
@@ -406,7 +428,7 @@ def random_dump(seed: int) -> tuple[list[list[str]], str, str]:
 
 def dumped(path: Path, text: str) -> tuple[list[list[Any]], list[str]]:
     """The values of t, and what was lost."""
-    path.write_text(text)
+    path.write_bytes(text.encode())
     with read(path) as stream:
         rows = [{"_line": row.line, **row.values} for row in stream if row.table == "t"]
         return values_of(rows), lost_texts(stream)

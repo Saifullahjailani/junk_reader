@@ -420,14 +420,17 @@ def encoding_found_in_memory(texts: Texts, megabytes: int) -> None:
 )
 def rows_hashed_with_seeds(texts: Texts, written: str, seeds: str) -> None:
     code = "import ast, sys; from junk_reader.hashing import RowsHash; h = RowsHash()\n"
-    code += "for row in ast.literal_eval(sys.argv[1]): h.add(row)\nprint(h.hexdigest())"
+    code += "rows = ast.literal_eval(sys.stdin.buffer.read().decode())\n"
+    code += "for row in rows: h.add(row)\nprint(h.hexdigest())"
     for seed in range(int(seeds)):
         environment = {**os.environ, "PYTHONHASHSEED": str(seed)}
         done = subprocess.run(
-            [sys.executable, "-c", code, written],
+            [sys.executable, "-c", code],
+            input=written,  # an argument holds only what the locale can encode
             env=environment,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
         )
         texts.hashes.append((1, done.stdout.strip()))

@@ -383,8 +383,19 @@ def _entries(
 
 
 def _name_of(entry: Any) -> str:
-    name = entry.pathname  # bytes when it isn't UTF-8
-    return name if isinstance(name, str) else name.decode("utf-8", _NAMES)
+    """As UTF-8, else its bytes as they are, whatever the locale: libarchive-c's
+    pathname reads a name in the locale, which turns UTF-8 to mojibake in the C one."""
+    pointer = entry._entry_p
+    name = _utf8_name()(pointer) or _libarchive().ffi.entry_pathname(pointer)
+    return (name or b"").decode("utf-8", _NAMES)
+
+
+@cache
+def _utf8_name() -> Any:
+    """archive_entry_pathname_utf8, which libarchive-c leaves out."""
+    function = _libarchive().ffi.libarchive.archive_entry_pathname_utf8
+    function.argtypes, function.restype = [ctypes.c_void_p], ctypes.c_char_p
+    return function
 
 
 class _LibarchiveStream(io.RawIOBase):
@@ -1013,7 +1024,9 @@ class _TarInfo(tarfile.TarInfo):
 
 def _tar(stream: BufferedReader) -> tarfile.TarFile:
     """Read once, from its start."""
-    return tarfile.open(fileobj=stream, mode="r|", errors=_NAMES, tarinfo=_TarInfo)
+    return tarfile.open(
+        fileobj=stream, mode="r|", encoding="utf-8", errors=_NAMES, tarinfo=_TarInfo
+    )
 
 
 def _members(tar: tarfile.TarFile) -> Generator[tarfile.TarInfo]:

@@ -252,14 +252,16 @@ def noting_programs(
     folder.mkdir()
     for name in names.split(","):
         program = folder / name
-        program.write_text(f'#!/bin/sh\necho {name} >> "{tmp_path}/ran"\nexit 1\n')
+        program.write_bytes(
+            f'#!/bin/sh\necho {name} >> "{tmp_path}/ran"\nexit 1\n'.encode()
+        )
         program.chmod(0o755)
     monkeypatch.setenv("PATH", str(folder), prepend=os.pathsep)
 
 
 @then("none of them ran")
 def none_ran(tmp_path: Path) -> None:
-    assert not (tmp_path / "ran").exists(), (tmp_path / "ran").read_text()
+    assert not (tmp_path / "ran").exists(), (tmp_path / "ran").read_bytes()
 
 
 @given(parsers.parse('libarchive has only "{libraries}"'))
@@ -325,11 +327,13 @@ def tar_with_name(tmp_path: Path, reading: Any, expression: str) -> None:
 
 @given(parsers.parse('"{name}" is {what}'))
 def special_file(tmp_path: Path, reading: Any, name: str, what: str) -> None:
-    if not hasattr(os, "mkfifo"):
-        pytest.skip("no FIFO or /dev/zero here")
     reading.path = tmp_path / name
     if what == "a FIFO nobody writes to":
+        if not hasattr(os, "mkfifo"):
+            pytest.skip("Windows has no FIFO in its files")
         os.mkfifo(reading.path)
+    elif sys.platform == "win32":
+        reading.path = Path("NUL")  # no /dev/zero there, nor links without privilege
     else:
         reading.path.symlink_to(Path("/dev/zero"))
 
@@ -591,6 +595,8 @@ def cpio_entry(name: bytes, data: bytes, mode: int = 0o100644) -> bytes:
 def cpio_not_utf8(tmp_path: Path, reading: Any) -> None:
     if libarchive is None:
         pytest.skip("the system libarchive is not installed")
+    if sys.platform == "win32":
+        pytest.skip("libarchive on Windows reads such names in a system code page")
     data = (
         cpio_entry(b"caf\xe9.csv", b"x\n")
         + cpio_entry(b"caf\xe8.csv", CSV)
@@ -907,10 +913,9 @@ def reads_without_libarchive(tmp_path: Path) -> None:
         [sys.executable, "-c", code, str(path)],
         env={**os.environ, "LIBARCHIVE": str(tmp_path / "missing")},
         capture_output=True,
-        text=True,
         check=False,
     )
-    assert done.stdout.strip() == "2", done.stderr
+    assert done.stdout.strip() == b"2", done.stderr
 
 
 @then("the buffer is still empty")

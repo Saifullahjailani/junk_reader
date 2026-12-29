@@ -130,15 +130,15 @@ def says_encoding(
 @given(parsers.parse('a file "{name}" that reads a file holding "{held}" by {way}'))
 def reads_secret(tmp_path: Path, reading: Any, name: str, held: str, way: str) -> None:
     secret = tmp_path / "secret"
-    secret.write_text(held)
+    secret.write_bytes(held.encode())
     dtd = tmp_path / "leak.dtd"
-    dtd.write_text(f'<!ENTITY leak SYSTEM "file://{secret}">')
+    dtd.write_bytes(f'<!ENTITY leak SYSTEM "{secret.as_uri()}">'.encode())
     doctype = {
-        "an external DTD": f'<!DOCTYPE r SYSTEM "file://{dtd}">',
-        "a parameter entity": f'<!DOCTYPE r [<!ENTITY % d SYSTEM "file://{dtd}"> %d;]>',
+        "an external DTD": f'<!DOCTYPE r SYSTEM "{dtd.as_uri()}">',
+        "a parameter entity": f'<!DOCTYPE r [<!ENTITY % d SYSTEM "{dtd.as_uri()}"> %d;]>',
         "an XInclude": "",
     }[way]
-    include = f'<xi:include href="file://{secret}" parse="text"/>'
+    include = f'<xi:include href="{secret.as_uri()}" parse="text"/>'
     text = (
         f'{doctype}\n<r xmlns:xi="http://www.w3.org/2001/XInclude">'
         f'<u k="&leak;">&leak;{include}</u><u k="b">c</u></r>'
@@ -237,9 +237,9 @@ def deep_with_entity(tmp_path: Path, reading: Any, name: str, depth: int) -> Non
 )
 def entities_and_secret(tmp_path: Path, reading: Any, name: str) -> None:
     secret = tmp_path / "secret"
-    secret.write_text("secret")
+    secret.write_bytes(b"secret")
     text = (
-        f'<!DOCTYPE r [<!ENTITY a "aaaa"><!ENTITY f SYSTEM "file://{secret}">]>\n'
+        f'<!DOCTYPE r [<!ENTITY a "aaaa"><!ENTITY f SYSTEM "{secret.as_uri()}">]>\n'
         "<r><u>&a;</u><u>&f;</u></r>"
     )
     put(reading, tmp_path / name, text)

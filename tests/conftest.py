@@ -45,7 +45,7 @@ if sys.platform == "darwin":
     out["peak"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 else:
     # Linux keeps ru_maxrss across exec, so it holds the parent's; VmHWM starts anew
-    with open("/proc/self/status") as status:
+    with open("/proc/self/status", encoding="ascii") as status:
         kb = next(line for line in status if line.startswith("VmHWM:")).split()[1]
     out["peak"] = int(kb) * 1024
 out["rows"] = rows
@@ -211,7 +211,8 @@ def run_in_a_process(reading: Reading, options: dict[str, Any]) -> None:
     done = subprocess.run(
         [sys.executable, "-c", _IN_A_PROCESS, str(reading.path), json.dumps(options)],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=300,
         check=False,
     )

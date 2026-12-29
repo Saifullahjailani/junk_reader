@@ -188,7 +188,7 @@ def random_file(tmp_path: Path, reading: Any, name: str, size: int) -> None:
 
 @when("the file now holds:")
 def file_now_holds(reading: Any, docstring: str) -> None:
-    reading.path.write_text(f"{docstring}\n")
+    reading.path.write_bytes(f"{docstring}\n".encode())
 
 
 @when("it is read on from there")
@@ -528,15 +528,17 @@ def each_has_all(reading: Any) -> None:
 @given("files of every kind")
 def every_kind(tmp_path: Path, reading: Any) -> None:
     people = "".join(f"{n},José {n},Köln\n" for n in range(2000))
-    (tmp_path / "a.csv").write_text("id,name,city\n" + people, encoding="cp1252")
-    (tmp_path / "b.csv").write_text("id;name;city\n" + people.replace(",", ";"))
+    (tmp_path / "a.csv").write_bytes(f"id,name,city\n{people}".encode("cp1252"))
+    (tmp_path / "b.csv").write_bytes(
+        f"id;name;city\n{people}".replace(",", ";").encode()
+    )
     records = (json.dumps({"id": n, "a": {"b": [n, " x "]}}) for n in range(2000))
-    (tmp_path / "c.ndjson").write_text("\n".join(records) + "\nbroken\n")
+    (tmp_path / "c.ndjson").write_bytes(("\n".join(records) + "\nbroken\n").encode())
     users = "".join(f"<u><id>{n}</id><n>é{n}</n></u>" for n in range(2000))
-    (tmp_path / "d.xml").write_text(f"<r>{users}</r>")
+    (tmp_path / "d.xml").write_bytes(f"<r>{users}</r>".encode())
     values = ", ".join(f"({n}, 'é{n}')" for n in range(2000))
     sql = f"CREATE TABLE t (id int, n text);\nINSERT INTO t VALUES {values};\n"
-    (tmp_path / "e.sql").write_text(sql)
+    (tmp_path / "e.sql").write_bytes(sql.encode())
     reading.files = sorted(tmp_path.iterdir())
 
 
@@ -690,7 +692,7 @@ _JSON = st.recursive(
 @pytest.fixture(scope="module")
 def a_place(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, Any]]:
     path = tmp_path_factory.mktemp("place") / "t.csv"
-    path.write_text("a,b\n1,2\n3,4\n5,6\n")
+    path.write_bytes(b"a,b\n1,2\n3,4\n5,6\n")
     with read(path) as stream:
         next(iter(stream))
         return path, json.loads(json.dumps(stream.place()))

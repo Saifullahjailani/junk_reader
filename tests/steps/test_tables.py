@@ -236,7 +236,7 @@ def test_flatten_keeps_lists_and_empty_objects() -> None:
 
 def test_the_test_reader_is_found(tmp_path: Path) -> None:
     path = tmp_path / "x.records"
-    path.write_text('{"values": {"a": 1}}\n')
+    path.write_bytes(b'{"values": {"a": 1}}\n')
     with read(path) as stream:
         assert [row.values for row in stream] == [{"a": "1"}]
         assert stream.reader.name == "records"
@@ -274,7 +274,7 @@ def many_tables(tmp_path: Path, reading: Any, name: str, count: int, size: int) 
         for number in range(count)
     )
     reading.path = tmp_path / name
-    reading.path.write_text("\n".join(lines) + "\n")
+    reading.path.write_bytes(("\n".join(lines) + "\n").encode())
 
 
 @given(
@@ -286,7 +286,7 @@ def many_notes(tmp_path: Path, reading: Any, name: str, count: int, size: int) -
     note = json.dumps({"note": ["broken", "read on", "y" * size]})
     text = f"{note}\n" * count + '{"values": {"a": 1}}\n'
     reading.path = tmp_path / name
-    reading.path.write_text(text)
+    reading.path.write_bytes(text.encode())
 
 
 @when(parsers.parse("it is read in less than {seconds:d} seconds"))
@@ -328,8 +328,8 @@ def deep_values(tmp_path: Path, reading: Any, name: str, depth: int) -> None:
     listed, nested = _deep(depth)
     reading.depth = depth
     reading.path = tmp_path / name
-    reading.path.write_text(
-        f'{{"values": {{"a": {listed.format(" x ")}, "o": {nested}}}}}\n'
+    reading.path.write_bytes(
+        f'{{"values": {{"a": {listed.format(" x ")}, "o": {nested}}}}}\n'.encode()
     )
 
 

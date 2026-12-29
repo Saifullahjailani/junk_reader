@@ -36,7 +36,7 @@ class SqlReader(Reader):
     ) -> None:
         """`only_tables`: the names of those to read; empty or None: all of them."""
         if only_tables is not None:
-            # As ATLAS's list[str]: a str would be read one letter at a time
+            # A str would be read one letter at a time
             if not isinstance(only_tables, list | tuple | set | frozenset) or not all(
                 isinstance(name, str) and name for name in only_tables
             ):

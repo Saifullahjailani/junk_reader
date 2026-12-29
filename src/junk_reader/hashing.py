@@ -76,7 +76,7 @@ def as_line(row: Any) -> bytes:
 
 
 def _plain(value: Any) -> Any:
-    """What JSON takes, as pydantic's to_jsonable_python gives it in ATLAS: bytes as
+    """What JSON takes, as pydantic's to_jsonable_python gives it: bytes as
     URL-safe base64, a Decimal as its text, anything else unknown as str()."""
     match value:
         case None | bool() | int() | float() | str():

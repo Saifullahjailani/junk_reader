@@ -121,7 +121,7 @@ def in_tar_xz(files: dict[str, bytes]) -> bytes:
 
 @given(parsers.parse('it is packed as "{how}"'))
 def packed_as(reading: Any, how: str) -> None:
-    """As test_files.py of ATLAS packs it."""
+    """Packs the file in a compression or an archive."""
     path: Path = reading.path
     name, data = path.name, path.read_bytes()
     path.unlink()

@@ -1,10 +1,10 @@
 Feature: Hashes of rows
 
-  Scenario: Rows hashed in order have the hash of the chain ATLAS makes
+  Scenario: Rows hashed in order have the hash of their chain
     When the rows [["1", "été", None]] are hashed in order
     Then the hash is "620ef1214c008f063c333f8005af03cda7ce18d312b5f13fa0b71be0bde1c9cb"
 
-  Scenario: Bytes, surrogates, booleans and numbers are hashed as in ATLAS
+  Scenario: Bytes, surrogates, booleans and numbers have a stable hash
     When the rows [["x\udce9", b"\xff\x00", True, 2.5]] are hashed in order
     Then the hash is "7dc8f317d27e8df46ac6003664120a88fdde11ef3e980005b152cbf199e87f4d"
 

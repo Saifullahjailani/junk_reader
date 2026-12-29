@@ -197,7 +197,7 @@ class _Parser:
             elif part == self._end:
                 self._end = None
             elif self._end != "]]>" and index % 2 == 0:
-                # A "&" in a comment as well, as ATLAS does
+                # A "&" in a comment is repaired as well
                 repaired_part = _AND.sub(replace, part)
                 if self._end is None:
                     # One alone stops lxml for good, and all after it is lost

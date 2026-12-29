@@ -64,7 +64,7 @@ class Headers:
     def __init__(self) -> None:
         self.fixed: list[str] = []
         self.originals: list[str | None] = []
-        # DuckDB's own, in each Parquet file ATLAS writes
+        # Kept free: DuckDB adds these columns when it reads Parquet files
         self._names = Names({"file_row_number", "file_index"}, MOST_CHARS)
 
     def add(self, original: str | None) -> tuple[str, str | None]:

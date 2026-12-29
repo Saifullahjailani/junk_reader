@@ -110,7 +110,7 @@ Feature: Statements put together from lines, and where each ends
     And there are no notes
 
   Scenario: An INSERT in a function's body of several lines, after a ";", is read as rows
-    # $$ is no quote to the parser, as in ATLAS
+    # $$ is no quote to the parser
     Given the dump:
       """
       CREATE FUNCTION f() RETURNS void AS $$

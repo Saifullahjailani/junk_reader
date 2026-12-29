@@ -1,6 +1,6 @@
-Feature: What lxml can't read back is lost, as ATLAS loses it
-  These are kept as ATLAS reads them, so both give the same rows and issues. Each loss
-  is noted as an issue, but the text lost is not in it.
+Feature: What lxml can't read back is lost
+  These are known limits of lxml. Each loss is noted as an issue, but the text lost is
+  not in it.
 
   Scenario: What is after the root on its line is lost
     Given a file "a.xml" holding "<r><u>1</u><u>2</u></r><r><u>3</u></r>\n"

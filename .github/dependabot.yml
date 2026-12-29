@@ -12,7 +12,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    # The lock keeps chardet and clevercsv at what ATLAS uses; CI tests the newest too.
+    # The lock keeps chardet and clevercsv at known versions; CI tests the newest too.
     ignore:
       - dependency-name: chardet
       - dependency-name: clevercsv

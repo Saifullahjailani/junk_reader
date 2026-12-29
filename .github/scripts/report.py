@@ -2,6 +2,7 @@
 and each failure as an annotation, which anyone can read, signed in or not."""
 
 import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
@@ -15,10 +16,17 @@ def scenario(case: ET.Element) -> str:
     return name.replace("_", " ") + (f" [{example}" if example else "")
 
 
+# Colour codes; pytest writes ESC in the report as the text "#x1B"
+COLOR = re.compile(r"(?:\x1b|#x1B)\[[0-9;]*m")
+
+
 def ending(problem: ET.Element, lines: int = 12) -> str:
-    text = (problem.text or problem.get("message") or "").strip()
+    text = COLOR.sub("", problem.text or problem.get("message") or "").strip()
     return "\n".join(text.splitlines()[-lines:])
 
+
+# Windows writes cp1252 before Python 3.15, which can't hold every name
+sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
 
 by_feature: defaultdict[str, Counter[str]] = defaultdict(Counter)
 failed, skipped = [], []

@@ -442,7 +442,7 @@ class _LibarchiveStream(io.RawIOBase):
         if wanted is not None:
             raise Refused(f"no file {shown(repr(wanted))} in the {self._what}")
         raise Refused(
-            f"the {self._what} holds no data file junk_reader knows by its name"
+            f"the {self._what} holds no data file junk-reader knows by its name"
         )
 
     def readable(self) -> bool:
@@ -624,7 +624,7 @@ def _refuse_program(what: str, library: str) -> None:
     if library not in _built_with(what):
         raise Refused(
             f"the {what} can't be read: this libarchive has no {library}, and"
-            " junk_reader runs no program to unpack it"
+            " junk-reader runs no program to unpack it"
         )
 
 
@@ -748,7 +748,7 @@ def _choose(files: Iterable[tuple[str, int]], suffixes: tuple[str, ...]) -> str:
     packed = largest.get(False, (0, ""))[1]
     if True not in largest and not packed.lower().endswith(_PACKED_SUFFIXES):
         raise Refused(
-            "the archive holds no data file junk_reader knows by its name; choose one "
+            "the archive holds no data file junk-reader knows by its name; choose one "
             f"({shown(largest[False][1])})"
         )
     return largest[True][1] if True in largest else packed
@@ -1047,11 +1047,11 @@ def _find_in_tar(
         raise Refused("the archive holds no files")
     if inside is not None:  # only files of the first archive can be chosen
         raise Refused(
-            f"{shown(inside)} holds no data file junk_reader knows by its name: unpack it to "
+            f"{shown(inside)} holds no data file junk-reader knows by its name: unpack it to "
             f"choose one ({shown(other)})"
         )
     raise Refused(
-        "the archive holds no data file junk_reader knows by its name; choose one "
+        "the archive holds no data file junk-reader knows by its name; choose one "
         f"({shown(other)})"
     )
 

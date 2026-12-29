@@ -1,6 +1,6 @@
 # Changelog
 
-What is in junk_reader, and what is planned. The format follows
+What is in junk-reader, and what is planned. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
@@ -36,7 +36,7 @@ What is in junk_reader, and what is planned. The format follows
 - `junk_reader.Tables` and `junk_reader.__version__`.
 - Type hints (`py.typed`).
 - Support for Python 3.12 to 3.15 on Linux, macOS and Windows. Without the system
-  libarchive, junk_reader still imports, and only the formats that need it are
+  libarchive, junk-reader still imports, and only the formats that need it are
   refused.
 
 ## Planned

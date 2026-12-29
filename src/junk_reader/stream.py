@@ -1,4 +1,4 @@
-"""Reading files as streams of rows: the API of junk_reader.
+"""Reading files as streams of rows: the API of junk-reader.
 
 with junk_reader.read("dump.sql.gz") as stream:
     for row in stream:

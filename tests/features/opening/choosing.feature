@@ -42,7 +42,7 @@ Feature: Which file of an archive is read
       | notes.pdf | 40   |
       | README    | 1    |
     When it is opened
-    Then it is refused with "the archive holds no data file junk_reader knows by its name; choose one (notes.pdf)"
+    Then it is refused with "the archive holds no data file junk-reader knows by its name; choose one (notes.pdf)"
     When "notes.pdf" in it is opened
     Then the data is that of "notes.pdf"
 
@@ -72,7 +72,7 @@ Feature: Which file of an archive is read
       | notes.pdf | 4    |
       | README    | 1    |
     When it is opened
-    Then it is refused with "the archive holds no data file junk_reader knows by its name; choose one (notes.pdf)"
+    Then it is refused with "the archive holds no data file junk-reader knows by its name; choose one (notes.pdf)"
 
   Scenario: A tar of junk holds no files
     Given an archive "a.tar" holding:
@@ -93,7 +93,7 @@ Feature: Which file of an archive is read
       | name   | size | in         |
       | README | 1    | inner.cpio |
     When it is opened
-    Then it is refused with "the cpio archive holds no data file junk_reader knows by its name"
+    Then it is refused with "the cpio archive holds no data file junk-reader knows by its name"
 
   Scenario Outline: A tar in a <kind> without data files says to unpack it
     Given an archive "a.<kind>" holding:
@@ -101,7 +101,7 @@ Feature: Which file of an archive is read
       | notes.md  | 1    |            |
       | users.dat | 30   | export.tar |
     When it is opened
-    Then it is refused with "export.tar holds no data file junk_reader knows by its name: unpack it to choose one (users.dat)"
+    Then it is refused with "export.tar holds no data file junk-reader knows by its name: unpack it to choose one (users.dat)"
 
     Examples:
       | kind |

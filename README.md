@@ -26,8 +26,8 @@ lzma or zstd, or in zip or tar. Two system programs add more:
   - Windows: `conda install -c conda-forge libarchive`, then set `LIBARCHIVE` to the
     path of `archive.dll`.
 
-  Without it, junk_reader still works, and only these formats are refused. A
-  libarchive built without lz4 or lzma support refuses lz4 or lzip files: junk_reader
+  Without it, junk-reader still works, and only these formats are refused. A
+  libarchive built without lz4 or lzma support refuses lz4 or lzip files: junk-reader
   never lets it run an outside program instead.
 - **pg_restore** (from the PostgreSQL client programs) reads Postgres custom dumps
   (`pg_dump -Fc`). It is looked for only in the absolute folders of `PATH`.
@@ -232,7 +232,7 @@ CSV goes on at the line. The others read again from the start and pass over the 
 they gave before. Counts, issues and hashes come out the same as one reading. The
 file may have grown at its end since.
 
-- A place of another `PLACE_VERSION` (an older junk_reader) is not used: the stream
+- A place of another `PLACE_VERSION` (an older junk-reader) is not used: the stream
   reads from the start, `stream.goes_on` is False, and you drop the rows saved before.
 - A place of another file, reader, member or options, or one that was changed, is
   refused.

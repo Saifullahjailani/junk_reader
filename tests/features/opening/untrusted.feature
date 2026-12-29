@@ -207,7 +207,7 @@ Feature: Files from anyone are read safely
   Scenario: A long name in an archive is cut short in the reason
     Given a tar holding one file named "x" * 500000 + ".bin"
     When it is read
-    Then reading is refused with "the archive holds no data file junk_reader knows by its name; choose one (xxx"
+    Then reading is refused with "the archive holds no data file junk-reader knows by its name; choose one (xxx"
     And the reason has at most 400 characters
 
   Scenario Outline: libarchive runs no program to take off a compression: <layers>
@@ -230,7 +230,7 @@ Feature: Files from anyone are read safely
     And libarchive has only "<libraries>"
     And a file "a.csv.<suffix>" holding <data>
     When it is opened
-    Then it is refused with "the <kind> file can't be read: this libarchive has no <library>, and junk_reader runs no program to unpack it"
+    Then it is refused with "the <kind> file can't be read: this libarchive has no <library>, and junk-reader runs no program to unpack it"
     And none of them ran
 
     Examples:

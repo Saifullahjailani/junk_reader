@@ -23,7 +23,7 @@ impl RowStream {
             report.add_issue(issue.clone());
         }
 
-        let ptr = Pointer::new(source.table.clone(), source.options.skip_rows + 1);
+        let ptr = Pointer::new(source.table.clone(), parser.header_line());
         let (names, issues) = clean_headers(parser.headers(), &ptr);
         for issue in issues {
             report.add_issue(issue);

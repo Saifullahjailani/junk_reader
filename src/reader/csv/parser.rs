@@ -13,6 +13,7 @@ pub struct CsvParser {
     table: Arc<str>,
     dialect: Dialect,
     headers: Vec<String>,
+    header_line: usize,
     header_issues: Vec<Issue>,
     text: TextReader,
 }
@@ -33,6 +34,7 @@ impl CsvParser {
             table: source.table.as_str().into(),
             dialect,
             headers: Vec::new(),
+            header_line: 1,
             header_issues: Vec::new(),
             text,
         };
@@ -46,12 +48,21 @@ impl CsvParser {
             ));
         }
 
-        if parser.dialect.has_header
-            && let Some(first) = parser.next()
+        // The header is the first line that is not blank.
+        while parser.dialect.has_header
+            && parser.headers.is_empty()
+            && let Some(record) = parser.next()
         {
-            let first_line = first?;
-            parser.headers = first_line.values;
-            parser.header_issues.extend(first_line.issues);
+            let record = record?;
+            parser.header_issues.extend(record.issues);
+
+            if record.values.iter().all(|value| value.trim().is_empty()) {
+                let issue = Issue::new(IssueType::BLANK, record.ptr, "skipped", record.raw);
+                parser.header_issues.push(issue);
+            } else {
+                parser.header_line = record.ptr.line;
+                parser.headers = record.values;
+            }
         }
 
         Ok(parser)
@@ -74,6 +85,10 @@ impl Parser for CsvParser {
         &self.headers
     }
 
+    fn header_line(&self) -> usize {
+        self.header_line
+    }
+
     fn header_issues(&self) -> &[Issue] {
         &self.header_issues
     }
@@ -82,6 +97,7 @@ impl Parser for CsvParser {
         vec![
             ("encoding", self.text.encoding().to_string()),
             ("delimiter", self.dialect.delimiter.clone()),
+            ("has_header", self.dialect.has_header.to_string()),
             (
                 "quote",
                 self.dialect.quote.map(String::from).unwrap_or_default(),

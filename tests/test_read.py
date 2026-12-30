@@ -243,3 +243,70 @@ def test_extra_values_in_batches(tmp_path):
     next(reader)
     assert reader.take_extra() == [{"row": 3, "line": 5, "values": ["y"]}]
     assert reader.take_extra() == []
+
+
+def test_missing_header_is_detected(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text("1,ali\n2,sara\n")
+
+    result = junk_reader.read(path)
+
+    assert result["settings"]["has_header"] == "false"
+    assert result["columns"] == ["column_1", "column_2"]
+    assert result["rows"] == [["1", "ali"], ["2", "sara"]]
+
+
+def test_chosen_header_wins(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text("1,ali\n2,sara\n")
+
+    result = junk_reader.read(path, has_header=True)
+
+    assert result["settings"]["has_header"] == "true"
+    assert result["columns"] == ["1", "ali"]
+    assert result["rows"] == [["2", "sara"]]
+
+
+@pytest.mark.parametrize("blank", ["", "  ", ",", ",\n\n"])
+def test_blank_lines_above_the_header(tmp_path, blank):
+    path = tmp_path / "users.csv"
+    path.write_text(f"{blank}\nid,name\n1,ali\n")
+
+    result = junk_reader.read(path)
+
+    assert result["columns"] == ["id", "name"]
+    assert result["rows"] == [["1", "ali"]]
+    assert {issue["type"] for issue in result["issues"]} == {"BLANK"}
+
+
+def test_blank_line_above_data_without_a_header(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text("\n1,ali\n2,sara\n")
+
+    result = junk_reader.read(path)
+
+    assert result["settings"]["has_header"] == "false"
+    assert result["rows"] == [["1", "ali"], ["2", "sara"]]
+
+
+def test_header_issues_have_the_right_line(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text("Report\n\nid,id\n1,2\n")
+
+    result = junk_reader.read(path, skip_rows=1)
+
+    assert result["columns"] == ["id", "id_2"]
+    assert [(i["type"], i["line"]) for i in result["issues"]] == [
+        ("BLANK", 2),
+        ("HEADER", 3),
+    ]
+
+
+def test_decimal_commas(tmp_path):
+    path = tmp_path / "prices.csv"
+    path.write_text("ali;2,50\nsara;3,75\n")
+
+    result = junk_reader.read(path)
+
+    assert result["settings"]["delimiter"] == ";"
+    assert result["rows"] == [["ali", "2,50"], ["sara", "3,75"]]

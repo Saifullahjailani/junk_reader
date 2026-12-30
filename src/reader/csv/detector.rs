@@ -10,14 +10,14 @@ const DELIMITERS: [&str; 5] = [",", ";", "\t", "|", "||"];
 pub fn detect(lines: &[&str], options: &ReadOptions) -> Dialect {
     let mut dialect = Dialect::default();
 
-    if let Some(has_header) = options.has_header {
-        dialect.has_header = has_header;
-    }
     dialect.quote = Some(options.quote.unwrap_or_else(|| detect_quote(lines)));
     dialect.delimiter = match &options.delimiter {
         Some(delimiter) => delimiter.clone(),
         None => detect_delimiter(lines, &dialect),
     };
+    dialect.has_header = options
+        .has_header
+        .unwrap_or_else(|| detect_header(lines, &dialect, &options.null_values));
 
     dialect
 }
@@ -54,7 +54,8 @@ fn detect_delimiter(lines: &[&str], dialect: &Dialect) -> String {
         .iter()
         .filter(|line| !line.trim().is_empty())
         .collect();
-    let mut best = (0, 0, 0); // lines that agree, delimiter length, values per line
+    // lines that agree, not a decimal comma, delimiter length, values per line
+    let mut best = (0, false, 0, 0);
     let mut winner = dialect.delimiter.clone();
 
     for delimiter in DELIMITERS {
@@ -71,9 +72,11 @@ fn detect_delimiter(lines: &[&str], dialect: &Dialect) -> String {
             })
             .collect();
 
+        let decimal_comma = delimiter == "," && only_decimal_commas(&lines);
+
         for &width in widths.iter().filter(|width| **width > 1) {
             let agree = widths.iter().filter(|other| **other == width).count();
-            let score = (agree, delimiter.len(), width);
+            let score = (agree, !decimal_comma, delimiter.len(), width);
             if agree * 2 >= lines.len() && score > best {
                 best = score;
                 winner = delimiter.to_string();
@@ -82,6 +85,86 @@ fn detect_delimiter(lines: &[&str], dialect: &Dialect) -> String {
     }
 
     winner
+}
+
+/// True when every comma is between two digits, like 2,50.
+fn only_decimal_commas(lines: &[&&str]) -> bool {
+    lines.iter().all(|line| {
+        line.match_indices(',').all(|(index, _)| {
+            let before = line[..index].chars().next_back();
+            let after = line[index + 1..].chars().next();
+            before.is_some_and(|c| c.is_ascii_digit()) && after.is_some_and(|c| c.is_ascii_digit())
+        })
+    })
+}
+
+/// Compares the first row with the rows below it. Each column can vote.
+/// Without clear evidence, the first row is a header.
+fn detect_header(lines: &[&str], dialect: &Dialect, null_values: &[String]) -> bool {
+    let rows: Vec<Vec<String>> = lines
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let mut spliter = Spliter::new(dialect);
+            spliter.feed(line);
+            let values = spliter.finish();
+            values.iter().map(|v| v.trim().to_string()).collect()
+        })
+        .filter(|row: &Vec<String>| row.iter().any(|value| !value.is_empty()))
+        .collect();
+
+    let Some((first, rest)) = rows.split_first() else {
+        return true;
+    };
+    let is_missing = |text: &str| text.is_empty() || null_values.iter().any(|null| null == text);
+    let mut header_votes = 0;
+    let mut data_votes = 0;
+
+    for (index, name) in first.iter().enumerate() {
+        if is_missing(name) {
+            continue;
+        }
+
+        let below: Vec<&str> = rest
+            .iter()
+            .filter(|row| *row != first) // a header can be repeated in the file
+            .filter_map(|row| row.get(index))
+            .map(String::as_str)
+            .filter(|text| !is_missing(text))
+            .collect();
+        let mostly = |test: fn(&str) -> bool| {
+            below.iter().filter(|text| test(text)).count() * 2 > below.len()
+        };
+
+        if looks_like_data(name) {
+            if is_date(name) && !below.is_empty() && !mostly(is_date) {
+                header_votes += 1; // dates as column names: country,2025,2026
+            } else if below.is_empty() || mostly(looks_like_data) {
+                data_votes += 1; // 1 above 2, 3, 4
+            }
+        } else if mostly(looks_like_data) {
+            header_votes += 1; // "id" above 1, 2, 3
+        } else if below.contains(&name.as_str()) {
+            data_votes += 1; // "Kabul" is used again below
+        }
+    }
+
+    header_votes >= data_votes
+}
+
+/// Numbers, dates, phone numbers and emails are almost never column names.
+fn looks_like_data(text: &str) -> bool {
+    let has_digit = text.chars().any(|c| c.is_ascii_digit());
+    text.contains('@') || is_date(text) || (has_digit && !text.chars().any(char::is_alphabetic))
+}
+
+/// A year, or a date that starts with one: 2026, 2026-01, 2026-01-05T10:00:00Z.
+fn is_date(text: &str) -> bool {
+    let year = text.split(['-', '/']).next().unwrap_or_default();
+    year.len() == 4
+        && year
+            .parse()
+            .is_ok_and(|year: u32| (1900..=2100).contains(&year))
 }
 
 #[cfg(test)]
@@ -107,6 +190,14 @@ mod tests {
     }
 
     #[test]
+    fn decimal_commas_are_not_delimiters() {
+        assert_eq!(delimiter(&["ali;2,50", "sara;3,75"]), ";");
+        assert_eq!(delimiter(&["1,50;2,50;3,50", "4,50;5,50;6,50"]), ";");
+        assert_eq!(delimiter(&["1,2,3", "4,5,6"]), ",");
+        assert_eq!(delimiter(&["a;b,c", "d;e,f"]), ",");
+    }
+
+    #[test]
     fn uses_a_comma_when_nothing_fits() {
         assert_eq!(delimiter(&[]), ",");
         assert_eq!(delimiter(&["notes", "one; two", "three", "four"]), ",");
@@ -120,6 +211,49 @@ mod tests {
 
         let text = detect(&["id,name", "1,O'Brien", "2,it's"], &options);
         assert_eq!(text.quote, Some('"'));
+    }
+
+    fn has_header(lines: &[&str]) -> bool {
+        detect(lines, &ReadOptions::default()).has_header
+    }
+
+    #[test]
+    fn detects_a_header() {
+        assert!(has_header(&["id,name", "1,ali", "2,sara"]));
+        assert!(has_header(&["name,email", "ali,ali@example.com"]));
+        assert!(has_header(&["country,2025,2026", "AF,10,20", "IR,30,40"]));
+        assert!(has_header(&["country,2026-01", "AF,10", "IR,30"]));
+        assert!(has_header(&["id,name", "1,ali", "id,name", "2,sara"]));
+    }
+
+    #[test]
+    fn detects_a_missing_header() {
+        assert!(!has_header(&["1,ali", "2,sara"]));
+        assert!(!has_header(&["ali,2026-01-05", "sara,2026-02-11"]));
+        assert!(!has_header(&["ali,Kabul", "sara,Herat", "omar,Kabul"]));
+        assert!(!has_header(&["2024,x", "2025,y"]));
+        assert!(!has_header(&[
+            "2026-01-01T10:00:00Z,a",
+            "2026-01-02T10:00:00Z,b"
+        ]));
+        assert!(!has_header(&["1,ali"]));
+    }
+
+    #[test]
+    fn expects_a_header_when_unsure() {
+        assert!(has_header(&[]));
+        assert!(has_header(&["id,name"]));
+        assert!(has_header(&["name,city", "ali,Kabul", "sara,Herat"]));
+    }
+
+    #[test]
+    fn missing_values_do_not_vote() {
+        let options = ReadOptions {
+            null_values: vec!["N/A".to_string()],
+            ..Default::default()
+        };
+        let dialect = detect(&["N/A,5", "2,6", "3,7"], &options);
+        assert!(!dialect.has_header);
     }
 
     #[test]

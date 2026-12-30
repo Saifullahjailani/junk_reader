@@ -6,6 +6,9 @@ pub enum Problem {
     NoValue,
     NotNested,
     UnclosedNested,
+    NotAnObject,
+    NoColon,
+    NoComma,
 }
 
 /// Moves through one line, byte by byte.
@@ -34,10 +37,52 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    pub fn pos(&self) -> usize {
+        self.pos
+    }
+
+    pub fn go_to(&mut self, pos: usize) {
+        self.pos = pos;
+    }
+
+    pub fn advance(&mut self, bytes: usize) {
+        self.pos += bytes;
+    }
+
+    /// The text that was not read yet.
+    pub fn rest(&self) -> &'a str {
+        &self.text[self.pos..]
+    }
+
+    /// The text from `start` to here.
+    pub fn text_from(&self, start: usize) -> &'a str {
+        &self.text[start..self.pos]
+    }
+
+    /// Skips the symbols between objects, so [{"id": 1}, {"id": 2}] works too.
+    pub fn skip_list_symbols(&mut self) {
+        while self.eat(b'[') || self.eat(b',') || self.eat(b']') {}
+    }
+
+    /// Skips spaces, and then `symbol` if it is next. Tells if it was there.
+    pub fn eat(&mut self, symbol: u8) -> bool {
+        self.skip_spaces();
+        let found = self.peek() == Some(symbol);
+        if found {
+            self.pos += 1;
+        }
+        found
+    }
+
     /// Reads "ali" and returns the text between the quotes.
     /// When something is wrong, the lexer does not move.
     pub fn string(&mut self) -> Result<&'a str, Problem> {
-        if self.peek() != Some(b'"') {
+        self.quoted(b'"')
+    }
+
+    /// The same for any quote, because broken files also use 'ali'.
+    pub fn quoted(&mut self, quote: u8) -> Result<&'a str, Problem> {
+        if self.peek() != Some(quote) {
             return Err(Problem::NotAString);
         }
 
@@ -47,7 +92,7 @@ impl<'a> Lexer<'a> {
 
         while end < bytes.len() {
             match bytes[end] {
-                b'"' => {
+                b if b == quote => {
                     self.pos = end + 1; // just after the closing quote
                     return Ok(&self.text[start..end]);
                 }
@@ -209,5 +254,14 @@ mod tests {
             assert_eq!(lexer.nested(), Err(Problem::UnclosedNested), "{text}");
             assert_eq!(lexer.peek(), text.bytes().next()); // it did not move
         }
+    }
+
+    #[test]
+    fn eats_one_symbol() {
+        let mut lexer = Lexer::new("  : 1");
+        assert!(!lexer.eat(b','));
+        assert!(lexer.eat(b':'));
+        assert!(!lexer.eat(b':'));
+        assert_eq!(lexer.peek(), Some(b'1'));
     }
 }

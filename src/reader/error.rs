@@ -1,3 +1,4 @@
+use super::file_kind::Format;
 use std::{
     fmt::{self},
     io,
@@ -8,8 +9,21 @@ pub enum ReadError {
     Io(io::Error),
     Unsupported(String),
     UnknownEncoding(String),
-    NotATable { kind: &'static str, path: String },
+    NotATable {
+        kind: &'static str,
+        format: Format,
+        path: String,
+    },
     EmptyOption(&'static str),
+    Excel(String),
+    NoSheet {
+        name: String,
+        sheets: Vec<String>,
+    },
+    NoTable {
+        name: String,
+        tables: Vec<String>,
+    },
 }
 
 impl fmt::Display for ReadError {
@@ -18,8 +32,19 @@ impl fmt::Display for ReadError {
             Self::Io(error) => write!(f, "cannot read file error: {error}"),
             Self::Unsupported(ext) => write!(f, "unsupported extension: {ext}"),
             Self::UnknownEncoding(name) => write!(f, "unknown encoding: {name}"),
-            Self::NotATable { kind, path } => write!(f, "this is {kind}, not a CSV file: {path}"),
+            Self::NotATable { kind, format, path } => {
+                write!(f, "this is {kind}, not a {format} file: {path}")
+            }
             Self::EmptyOption(name) => write!(f, "{name} cannot be empty"),
+            Self::Excel(error) => write!(f, "cannot read this Excel file: {error}"),
+            Self::NoSheet { name, sheets } => {
+                let sheets = sheets.join(", ");
+                write!(f, "there is no sheet named {name}, only: {sheets}")
+            }
+            Self::NoTable { name, tables } => {
+                let tables = tables.join(", ");
+                write!(f, "there is no table named {name}, only: {tables}")
+            }
         }
     }
 }

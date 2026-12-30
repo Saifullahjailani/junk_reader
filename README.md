@@ -1,25 +1,40 @@
 # junk-reader
 
-Reads messy CSV files in Python, cleans the rows, and tells you what was wrong. It is written in Rust and can read very large files in batches.
+Read messy data files in Python without cleaning them first. junk-reader opens CSV, Excel, JSON, JSON Lines, XML and SQL files, returns clean rows, and tells you what it fixed.
 
-- Detects the encoding, delimiter, quote character and header.
-- Finds the table below title lines and comments.
-- Keeps going when a file has short rows, long rows, unclosed quotes or badly encoded text.
-- Reports each problem it finds, with the line number and the original text.
+```python
+import junk_reader
+
+result = junk_reader.read("users.csv")
+print(result.columns, result.rows, result.issues)
+```
+
+- **No setup.** The encoding, delimiter, quotes, header and the start of the table are detected.
+- **It keeps going.** Short rows, unclosed quotes, broken JSON and cut files do not stop it.
+- **You see every fix.** Each problem has a line number, and the original text if there is one.
+- **Large files are fine.** Rows can be streamed in batches. In one test, a CSV file with 1,000,000 rows took 0.6 seconds and 30 MB of memory.
+
+**Contents:** [Install](#install) · [Quick start](#quick-start) · [Large files](#large-files) · [File formats](#file-formats) · [Options](#options) · [Issue types](#issue-types) · [Errors](#errors) · [Limits](#limits) · [Development](#development)
 
 ## Install
 
-junk-reader is not on PyPI yet, so you build it from source. You need [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer.
+junk-reader is not on PyPI yet, so it is built from source. You need Python 3.12 or newer and [Rust](https://rustup.rs). Download this project, then install it from its folder:
 
-To use it in another project:
+```bash
+pip install /path/to/junk-reader
+```
+
+Or with [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv add /path/to/junk-reader
 ```
 
+The package is called `junk-reader`, but in Python you write `import junk_reader`.
+
 ## Quick start
 
-Save this as `users.csv`:
+Save this messy file as `users.csv`. It has a repeated column name, spaces, a blank line, a short row and a long row:
 
 ```text
 id;name;name
@@ -36,52 +51,298 @@ import junk_reader
 
 result = junk_reader.read("users.csv")
 
-result["columns"]
+result.columns
 # ['id', 'name', 'name_2']
 
-result["rows"]
-# [['1', 'ali', 'Kabul'], ['2', 'sara', None], ['3', 'omar', 'Herat']]
+for row in result.rows:
+    print(row)
+# ['1', 'ali', 'Kabul']
+# ['2', 'sara', None]
+# ['3', 'omar', 'Herat']
+```
 
-for issue in result["issues"]:
-    print(issue["line"], issue["type"], issue["fix"])
+See what was fixed:
+
+```python
+for issue in result.issues:
+    print(issue.line, issue.type, issue.fix)
 # 1 HEADER renamed column 3 to name_2
 # 3 SHORT filled 1 missing
 # 4 BLANK skipped
 # 5 LONG moved 1 to extra
+
+result.extra
+# [Extra(row=2, line=5, values=['x'])]
 ```
 
-`read` returns a dictionary:
+Turn the rows into dictionaries:
 
-| Key | What it holds |
+```python
+users = [dict(zip(result.columns, row)) for row in result.rows]
+users[0]
+# {'id': '1', 'name': 'ali', 'name_2': 'Kabul'}
+```
+
+**Every value is text or `None`.** Numbers and dates are not converted, so `007` stays `007`. Spaces around values and hidden characters are removed, and empty values become `None`. Identical rows are all returned.
+
+### What you get
+
+`read` returns a `ReadResult`. It is a dataclass, so your editor can complete the names:
+
+| Field | What it holds |
 |---|---|
-| `columns` | the column names |
-| `rows` | the cleaned rows |
-| `extra` | values that did not fit in the columns, with their `row`, `line` and `values` |
-| `settings` | how the file was read: `encoding`, `delimiter`, `quote` and `has_header` |
-| `issues` | the problems found, with their `type`, `line`, `fix` and `before` (the original text) |
+| `columns` | the column names of the first table |
+| `rows` | the rows of the first table |
+| `extra` | values of the first table that had no column, as `Extra` objects with `row` (position in `rows`), `line` and `values` |
+| `tables` | all tables, as `Table` objects with `name`, `columns`, `rows` and `extra`. Excel and SQL files can have several, other files have one. |
+| `issues` | the problems found, as `Issue` objects with `type`, `line`, `fix`, `before` (the original text) and `table` (its name) |
+| `settings` | how the file was read: `encoding`, `delimiter`, `quote`, `has_header` and `list_name` (where the rows are, in JSON, XML, Excel and SQL). A setting is `None` if the format does not have it. |
 
-Every value is text or `None`. Spaces around values and hidden characters are removed, and empty values become `None`. junk-reader does not convert numbers or dates.
+If a file looks wrong, check `settings` first. You can then pass the right value as an [option](#options):
+
+```python
+result.settings.delimiter
+# ';'
+
+result = junk_reader.read("users.csv", delimiter=";", null_values=["Kabul"], max_rows=1)
+result.rows
+# [['1', 'ali', None]]
+```
 
 ## Large files
 
-`read` keeps the whole file in memory. For large files, use `RowReader`, which gives you the rows in batches:
+`read` keeps the whole file in memory. For large files use `RowReader`, which gives you one batch of rows at a time:
 
 ```python
 reader = junk_reader.RowReader("users.csv", batch_size=2)
 
 for batch in reader:
-    print(len(batch), "rows")
+    for row in batch:
+        print(row)
     issues = reader.take_issues()
     extra = reader.take_extra()
-# 2 rows
-# 1 rows
+# ['1', 'ali', 'Kabul']
+# ['2', 'sara', None]
+# ['3', 'omar', 'Herat']
+
+issues = reader.take_issues()  # found after the last row
 ```
 
-Call `take_issues()` and `take_extra()` after each batch. They return what was found since the last call, and free that memory.
+| `RowReader` has | What it gives |
+|---|---|
+| `columns` | the columns found so far |
+| `table` | the name of the table that the last batch belongs to |
+| `settings` | the same as in `ReadResult` |
+| `take_issues()`, `take_extra()` | what was found since the last call |
 
-`RowReader` also has `columns` and `settings`. If the file has no header, `columns` is empty until the first batch has been read.
+- **Call `take_issues()` and `take_extra()` after each batch.** They also free that memory.
+- **Read `columns` after each batch.** JSON, XML and SQL files can get new columns later, at the end of the list. Rows from earlier batches are then shorter. If a file has no header, `columns` is empty until the first batch.
+- **Each batch has rows of only one table.** Use `table` to know which one, in Excel and SQL files.
+- In SQL files, a [rename](#sql) can also change `table` and the names in `columns`.
+- `.xlsb`, `.xls` and `.ods` files are loaded completely. All other formats are streamed.
 
-Memory use does not grow with the size of the file. Identical rows are all returned, and are not reported as a problem.
+### Save to a database
+
+This works for files of any size, because only one batch is in memory:
+
+```python
+import sqlite3
+
+db = sqlite3.connect("users.db")
+db.execute("CREATE TABLE users (id, name, city)")
+
+for batch in junk_reader.RowReader("users.csv"):
+    db.executemany("INSERT INTO users VALUES (?, ?, ?)", batch)
+db.commit()
+
+db.execute("SELECT count(*) FROM users").fetchone()
+# (3,)
+```
+
+### Use it in a Celery task
+
+Send the path to the task, not the rows, and open the file inside the task. The worker must be able to reach that path:
+
+```python
+from celery import shared_task
+
+@shared_task
+def import_users(path):
+    count = 0
+    for batch in junk_reader.RowReader(path):
+        count += len(batch)  # save the batch here
+    return count
+```
+
+Other Python threads can run while junk-reader reads the file.
+
+## File formats
+
+The format is chosen by the file ending, and all formats use the same two functions:
+
+| Format | File endings | Tables |
+|---|---|---|
+| [CSV and text](#csv-and-text) | `.csv`, `.tsv`, `.txt` | one |
+| [Excel](#excel) | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods` | one for each sheet |
+| [SQL](#sql) | `.sql` | all tables in the dump |
+| [JSON](#json) | `.json` | one |
+| [JSON Lines](#json-lines) | `.jsonl`, `.ndjson` | one |
+| [XML](#xml) | `.xml` | one |
+
+### CSV and text
+
+- **The delimiter can be any text**, also with several characters, such as `||`.
+- **Title lines and comments above the table are skipped**, and reported as `SKIPPED`.
+- **The header is detected.** Without one, the columns are called `column_1`, `column_2` and so on.
+- Quotes inside a quoted value can be written as `""` or `\"`.
+- A quoted value can continue over at most 100 extra lines, so one missing quote does not hide the rest of the file.
+
+### Excel
+
+```python
+result = junk_reader.read("users.xlsx")
+
+for table in result.tables:
+    print(table.name, table.columns, len(table.rows))
+# Users ['id'] 1
+```
+
+- **All sheets are read**, also hidden ones, and each is a table. Empty sheets are left out. Pass `sheet="Users"` to read only one.
+- **The table is found in the sheet**, below titles and also when it does not start in column A.
+- **Values are text:** dates look like `2025-10-13` or `2025-10-13 12:00:00`, and numbers have at most 15 digits, as in Excel. Other formats are not used, so `15%` is `0.15`.
+- Formulas give the value that Excel saved. Errors stay as text, so pass `null_values=["#N/A"]` to remove them.
+- Empty cells at the end of a row are normal in Excel, and are not reported. Blank rows between other rows are reported once.
+- In merged cells, only the first cell has the value.
+- If the sheet is broken in the middle, the rows before that are returned, and an `UNREADABLE` issue says so.
+- `.xls` files that hold CSV text are read as CSV. Files with a password raise a `ValueError`.
+- With `RowReader`, `.xlsx` and `.xlsm` files are read in batches. The other Excel formats are loaded completely.
+- The options `delimiter`, `quote` and `encoding` have no effect.
+
+### SQL
+
+Files ending in `.sql` are dumps or scripts from Postgres, MySQL, MariaDB, SQLite, SQL Server or Oracle. Nothing is executed, and no database is needed:
+
+```python
+with open("shop.sql", "w") as file:
+    size = file.write("""CREATE TABLE users (id int, name text);
+CREATE TABLE orders (id int, user_id int);
+INSERT INTO users VALUES (1, 'O''Neil'), (2, NULL);
+INSERT INTO orders (id, user_id) VALUES (10, 1);""")
+
+result = junk_reader.read("shop.sql")
+for table in result.tables:
+    print(table.name, table.columns, table.rows)
+# users ['id', 'name'] [['1', "O'Neil"], ['2', None]]
+# orders ['id', 'user_id'] [['10', '1']]
+```
+
+- **All tables are read**, in the order of their first rows. Tables without rows follow at the end. Pass `table="users"` to read only one.
+- **Rows come from** `INSERT`, `REPLACE` and Postgres `COPY ... FROM stdin`. Column names come from the `INSERT`, or from `CREATE TABLE`.
+- **New and renamed columns are applied**, from `ALTER TABLE ... ADD`, `RENAME`, `CHANGE` and `sp_rename`. Renamed tables too. A new column goes at the end when rows were already read.
+- **By design, nothing that loses data is applied.** `DELETE`, `UPDATE`, `TRUNCATE`, `MERGE`, `DROP COLUMN` and `DROP TABLE` are not applied. The rows and columns stay, and a `SKIPPED` issue says which statement it was. It is only reported when the table already has rows, or for `DROP COLUMN`.
+- An `INSERT ... SELECT` has no rows in the file, so it is reported as `SKIPPED`. Rows inside functions and triggers are ignored.
+- **Values are text.** Escapes such as `\n` are read the way each database writes them. `CAST('5' AS int)`, `'5'::int`, `to_date('...')` and `N'...'` give the text inside, and other expressions, such as `now()`, stay as they are.
+- Binary values look like `0x4A4B`, or `\x4a4b` in Postgres.
+- **Broken rows are repaired where possible**, and reported as `BROKEN`: missing brackets or commas, and quotes that were not escaped or closed. A broken row does not hide the rows after it.
+- **The encoding is detected.** The one that the dump names, such as `SET NAMES latin1`, is used when the file is not UTF-8.
+- Only text dumps can be read. Turn a binary Postgres dump into text with `pg_restore -f shop.sql shop.dump`.
+- With `RowReader`, dumps are read in batches, so large files need little memory.
+- The options `delimiter`, `quote`, `has_header` and `comment` have no effect.
+
+### JSON
+
+Files ending in `.json` are read like JSON Lines, so columns, repairs and issues work the same way. The rows can be written in any of these ways:
+
+| The file holds | Rows |
+|---|---|
+| `[{"id": 1}, {"id": 2}]` | every object in the list |
+| `{"total": 2, "users": [{"id": 1}, {"id": 2}]}` | every object in the list `users` |
+| `{"id": 1, "name": "ali"}` | one row |
+| one object on each line | every line |
+
+```python
+with open("page.json", "w") as file:
+    size = file.write('{"total": 2, "data": {"users": [{"id": 1}, {"id": 2}]}}')
+
+result = junk_reader.read("page.json")
+result.rows
+# [['1'], ['2']]
+result.settings.list_name
+# 'data.users'
+```
+
+- **`settings.list_name` says which list was read.** If there are several lists of objects, the longest one in the first 1 MB is used. The other values are reported as `SKIPPED`.
+- If a single object has a list of objects inside it, that list becomes the rows.
+- Large files are read in pieces, even if everything is on one line.
+- Lists without objects, like `[[1, "ali"]]`, raise a `ValueError`.
+
+### JSON Lines
+
+Files ending in `.jsonl` or `.ndjson` hold one JSON object on each line. This file, `users.jsonl`, has two broken lines:
+
+```text
+{"id": 1, "name": "ali"}
+{"id": 2, "city": "Kabul", "tags": ["a", "b"]}
+{'id': 3, 'name': 'sara',}
+{"id": 4, "name": "om
+```
+
+```python
+result = junk_reader.read("users.jsonl")
+
+result.columns
+# ['id', 'name', 'city', 'tags']
+
+for row in result.rows:
+    print(row)
+# ['1', 'ali', None, None]
+# ['2', None, 'Kabul', '["a", "b"]']
+# ['3', 'sara', None, None]
+# ['4', 'om', None, None]
+
+for issue in result.issues:
+    print(issue.line, issue.type, issue.fix)
+# 3 BROKEN read single quotes, removed an extra comma
+# 4 BROKEN kept what was left of a cut line
+```
+
+- **Columns are collected while reading.** A new key adds a column at the end, and existing columns never move. A row without that key gets `None`, which is not reported as a problem.
+- **With `RowReader`, `columns` can grow after every batch.** Rows of earlier batches can be shorter, so use `columns` after the last batch if you need all of them.
+- **Lists and objects inside a value stay as JSON text**, in one column.
+- **Broken lines are repaired where possible**, and reported as `BROKEN`. Lines without any JSON object are reported as `SKIPPED`.
+- An object can be written over several lines, and a list like `[{"id": 1}, {"id": 2}]` is read as rows.
+- If a key is in an object twice, the last value is used and the other one goes to `extra`.
+- After 2,000 columns, new keys go to `extra`, as `key: value`.
+- Lines that start with `#` or `//` are skipped as comments.
+- The options `delimiter`, `quote` and `has_header` have no effect.
+
+### XML
+
+In `.xml` files, the tag that is repeated holds the rows. Its attributes and the tags inside it become columns:
+
+```python
+with open("users.xml", "w") as file:
+    size = file.write("""<users>
+  <user id="1"><name>ali</name><price unit="USD">5</price></user>
+  <user id="2"><name>sara</user>
+  <user id="3"><tag>a</tag><tag>b</tag></user>
+</users>""")
+
+result = junk_reader.read("users.xml")
+result.columns
+# ['id', 'name', 'price', 'price.unit', 'tag']
+result.rows
+# [['1', 'ali', '5', 'USD', None], ['2', 'sara', None, None, None], ['3', None, None, None, '["a", "b"]']]
+result.settings.list_name
+# 'users.user'
+```
+
+- **`settings.list_name` says which tag holds the rows.** It is found in the first 1 MB of the file. Values around the rows are reported as `SKIPPED`.
+- **Repeated or nested tags inside a row become JSON text**, in one column.
+- An attribute of a value gets its own column, such as `price.unit`.
+- **Broken rows are repaired where possible**, and reported as `BROKEN`: missing or extra closing tags, attributes without quotes, a `<` in a text, or a file that was cut.
+- The encoding in the first line, such as `encoding="windows-1251"`, is used. Otherwise it is detected.
+- New columns go at the end, like in JSON Lines. The options `delimiter`, `quote`, `has_header` and `comment` have no effect.
 
 ## Options
 
@@ -96,14 +357,10 @@ Both `read` and `RowReader` accept these. Settings that you leave as `None` are 
 | `null_values` | `[]` | texts that mean "missing", such as `["NULL", "N/A"]`. `NULL` does not match `null`. |
 | `skip_rows` | `None` | how many lines to ignore at the top of the file. By default, title and comment lines above the table are found and skipped. Use `0` to keep them. |
 | `comment` | `None` | skip every line that starts with this text, such as `"#"`. By default, only comments above the table are skipped. |
-| `max_rows` | `None` | the most rows to return |
+| `sheet` | `None` | the name of the only Excel sheet to read |
+| `table` | `None` | the name of the only SQL table to read, such as `"users"` or `"public.users"` |
+| `max_rows` | `None` | the most rows to return, in each table |
 | `batch_size` | `10_000` | rows in each batch (`RowReader` only) |
-
-```python
-result = junk_reader.read("users.csv", delimiter=";", null_values=["Kabul"], max_rows=1)
-result["rows"]
-# [['1', 'ali', None]]
-```
 
 ## Issue types
 
@@ -112,27 +369,59 @@ result["rows"]
 | `BLANK` | the row has no values | skips it |
 | `SHORT` | the row has too few values | fills the rest with `None` |
 | `LONG` | the row has too many values | moves them to `extra` |
-| `SKIPPED` | a title, a comment or `sep=;` stands above the table, or a line starts with the `comment` option | skips the line |
+| `SKIPPED` | a title, a comment or `sep=;` stands above the table, a line starts with the `comment` option, or a part of a JSON, XML or SQL file has no rows or [would remove data](#sql) | skips it, and `fix` says what it was |
 | `HEADER` | a column name is blank or repeated, or the whole header appears again in the file | gives the column a new name, or skips the repeated header |
 | `QUOTES` | a quote was never closed, there is text after a closing quote, or whole lines are in quotes like `"1,ali"` | keeps the quote or the text, or removes the quotes around the lines |
 | `HIDDEN` | a value or column name has characters that nobody can see, such as a zero-width space | removes them, and turns special spaces into normal ones |
+| `BROKEN` | a row is not valid JSON, XML or SQL | repairs it and keeps what it can, and `fix` says how |
+| `UNREADABLE` | the rest of an Excel sheet is broken | returns the rows before it |
 | `ENCODING` | some text is not in the expected encoding | finds the most likely older encoding for it, or replaces the unreadable characters if you chose the encoding |
+
+## Errors
+
+Messy rows never raise an error. A file that cannot be read at all does:
+
+```python
+try:
+    junk_reader.read("report.pdf")
+except FileNotFoundError:
+    print("the file does not exist")
+except ValueError as error:
+    print(error)
+# unsupported extension: pdf
+```
+
+| Error | When |
+|---|---|
+| `FileNotFoundError` | there is no file at this path |
+| `ValueError` | the file is not supported or does not fit its ending, an option is wrong, or the `sheet` or `table` does not exist. The message says which one it is. |
+
+An empty CSV file is not an error. It gives no columns and no rows.
 
 ## Limits
 
-- Only files ending in `.csv`, `.tsv` or `.txt` are supported.
 - Detection is a guess from the start of the file. Check `settings`, and pass the option yourself if a guess is wrong.
-- Files that are not tables, such as Excel, PDF, images, web pages, XML and JSON, raise a `ValueError` that names what was found. The check looks at the start of the file, so an unusual file type can still slip through.
+- PDF files, images and web pages, and files that do not fit their extension, such as a `.csv` file that holds Excel, JSON or XML data, raise a `ValueError` that names what was found. The check looks at the start of the file, so an unusual file type can still slip through.
 - Older encodings, such as Windows-1251 for Russian, are a guess based on the letters. With only a few words it can be wrong, so pass `encoding` if you know it.
 - A header is found by comparing the first row with the rows below it. When a file has only words, there may be nothing to compare, and the first row is treated as the header. Pass `has_header=False` if it is not.
-- Quotes inside a quoted value can be written as `""` or `\"`.
-- A quoted value can continue over at most 100 extra lines.
 
 ## Development
 
+You need [Rust](https://rustup.rs) and [uv](https://docs.astral.sh/uv/). Build the library and install the test tools:
+
 ```bash
 uv sync
+```
+
+Run the Rust tests:
+
+```bash
 cargo test
+```
+
+Run the Python tests:
+
+```bash
 uv run pytest
 ```
 
@@ -146,3 +435,4 @@ The code is in `src`:
 | `header.rs` | fixes column names |
 | `pipeline.rs` | connects all the steps |
 | `python.rs` | the Python functions |
+| `junk_reader/models.py` | the dataclasses that Python gets |

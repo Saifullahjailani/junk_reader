@@ -2,10 +2,11 @@ use std::path::PathBuf;
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyDict, PyType};
 
 use crate::pipeline::{self, RowStream};
-use crate::primitives::{Issue, ReadOptions, Source};
+use crate::primitives::{CleanRow, Issue, ReadOptions, Source};
 use crate::reader::ReadError;
 
 impl From<ReadError> for PyErr {
@@ -28,6 +29,8 @@ fn make_source(
     max_rows: Option<usize>,
     quote: Option<char>,
     comment: Option<String>,
+    sheet: Option<String>,
+    table: Option<String>,
 ) -> Source {
     Source {
         table: path
@@ -45,31 +48,53 @@ fn make_source(
             max_rows,
             quote,
             comment,
+            sheet,
+            sql_table: table,
             ..Default::default()
         },
     }
 }
 
-fn settings_dict<'py>(
+/// Finds a dataclass from models.py. Python is only asked the first time.
+fn model<'py>(
     py: Python<'py>,
-    settings: &[(&'static str, String)],
-) -> PyResult<Bound<'py, PyDict>> {
-    let dict = PyDict::new(py);
-    for (name, value) in settings {
-        dict.set_item(name, value)?;
-    }
-    Ok(dict)
+    class: &'static PyOnceLock<Py<PyType>>,
+    name: &str,
+) -> PyResult<&'py Bound<'py, PyType>> {
+    class.import(py, "junk_reader.models", name)
 }
 
-fn issue_dicts(py: Python<'_>, issues: Vec<Issue>) -> PyResult<Vec<Bound<'_, PyDict>>> {
-    let mut items = Vec::new();
+fn make_settings<'py>(
+    py: Python<'py>,
+    settings: &[(&'static str, String)],
+) -> PyResult<Bound<'py, PyAny>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+
+    let values = PyDict::new(py);
+    for (name, value) in settings {
+        match *name {
+            "has_header" => values.set_item(name, value == "true")?,
+            _ if value.is_empty() => {} // stays None
+            _ => values.set_item(name, value)?,
+        }
+    }
+    model(py, &CLASS, "Settings")?.call((), Some(&values))
+}
+
+fn make_issues(py: Python<'_>, issues: Vec<Issue>) -> PyResult<Vec<Bound<'_, PyAny>>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    let class = model(py, &CLASS, "Issue")?;
+
+    let mut items = Vec::with_capacity(issues.len());
     for issue in issues {
-        let item = PyDict::new(py);
-        item.set_item("type", format!("{:?}", issue.issue_type))?;
-        item.set_item("line", issue.ptr.line)?;
-        item.set_item("fix", issue.fix)?;
-        item.set_item("before", issue.before)?;
-        items.push(item);
+        let issue_type = format!("{:?}", issue.issue_type);
+        items.push(class.call1((
+            issue_type,
+            issue.ptr.line,
+            issue.fix,
+            issue.before,
+            &*issue.ptr.table,
+        ))?);
     }
     Ok(items)
 }
@@ -81,21 +106,20 @@ struct Extra {
     values: Vec<String>,
 }
 
-fn extra_dicts(py: Python<'_>, extras: Vec<Extra>) -> PyResult<Vec<Bound<'_, PyDict>>> {
-    let mut items = Vec::new();
+fn make_extras(py: Python<'_>, extras: Vec<Extra>) -> PyResult<Vec<Bound<'_, PyAny>>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    let class = model(py, &CLASS, "Extra")?;
+
+    let mut items = Vec::with_capacity(extras.len());
     for extra in extras {
-        let item = PyDict::new(py);
-        item.set_item("row", extra.row)?;
-        item.set_item("line", extra.line)?;
-        item.set_item("values", extra.values)?;
-        items.push(item);
+        items.push(class.call1((extra.row, extra.line, extra.values))?);
     }
     Ok(items)
 }
 
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (path, delimiter=None, has_header=None, null_values=Vec::new(), encoding=None, skip_rows=None, max_rows=None, quote=None, comment=None))]
+#[pyo3(signature = (path, delimiter=None, has_header=None, null_values=Vec::new(), encoding=None, skip_rows=None, max_rows=None, quote=None, comment=None, sheet=None, table=None))]
 pub fn read(
     py: Python<'_>,
     path: PathBuf,
@@ -107,7 +131,9 @@ pub fn read(
     max_rows: Option<usize>,
     quote: Option<char>,
     comment: Option<String>,
-) -> PyResult<Bound<'_, PyDict>> {
+    sheet: Option<String>,
+    table: Option<String>,
+) -> PyResult<Bound<'_, PyAny>> {
     let source = make_source(
         path,
         delimiter,
@@ -118,41 +144,48 @@ pub fn read(
         max_rows,
         quote,
         comment,
+        sheet,
+        table,
     );
-    let (table, report) = py.detach(|| pipeline::read(&source))?;
+    let (found, report) = py.detach(|| pipeline::read(&source))?;
 
-    let mut columns = Vec::new();
-    for column in table.columns {
-        columns.push(column.name);
-    }
-
-    let mut rows = Vec::new();
-    let mut extras = Vec::new();
-    for row in table.rows {
-        if let Some(values) = row.extra {
-            extras.push(Extra {
-                row: rows.len(),
-                line: row.ptr.line,
-                values,
-            });
+    static TABLE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    let class = model(py, &TABLE, "Table")?;
+    let mut tables = Vec::new();
+    for table in found {
+        let columns: Vec<String> = table.columns.into_iter().map(|c| c.name).collect();
+        let mut rows = Vec::with_capacity(table.rows.len());
+        let mut extras = Vec::new();
+        for row in table.rows {
+            if let Some(values) = row.extra {
+                extras.push(Extra {
+                    row: rows.len(),
+                    line: row.ptr.line,
+                    values,
+                });
+            }
+            rows.push(row.values);
         }
-        rows.push(row.values);
+        tables.push(class.call1((table.name, columns, rows, make_extras(py, extras)?))?);
     }
 
-    let result = PyDict::new(py);
-    result.set_item("columns", columns)?;
-    result.set_item("rows", rows)?;
-    result.set_item("extra", extra_dicts(py, extras)?)?;
-    result.set_item("settings", settings_dict(py, &report.settings)?)?;
-    result.set_item("issues", issue_dicts(py, report.issues)?)?;
-    Ok(result)
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    model(py, &CLASS, "ReadResult")?.call1((
+        tables,
+        make_settings(py, &report.settings)?,
+        make_issues(py, report.issues)?,
+    ))
 }
 
 #[pyclass]
 pub struct RowReader {
     stream: RowStream,
     batch_size: usize,
-    rows_returned: usize,
+    /// The table of the last batch.
+    current: usize,
+    rows_returned: Vec<usize>, // in every table
+    /// The first row of the next table, which starts the next batch.
+    next_row: Option<(usize, CleanRow)>,
     extras: Vec<Extra>,
 }
 
@@ -160,8 +193,9 @@ pub struct RowReader {
 impl RowReader {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (path, delimiter=None, has_header=None, null_values=Vec::new(), batch_size=10_000, encoding=None, skip_rows=None, max_rows=None, quote=None, comment=None))]
+    #[pyo3(signature = (path, delimiter=None, has_header=None, null_values=Vec::new(), batch_size=10_000, encoding=None, skip_rows=None, max_rows=None, quote=None, comment=None, sheet=None, table=None))]
     fn new(
+        py: Python<'_>,
         path: PathBuf,
         delimiter: Option<String>,
         has_header: Option<bool>,
@@ -172,6 +206,8 @@ impl RowReader {
         max_rows: Option<usize>,
         quote: Option<char>,
         comment: Option<String>,
+        sheet: Option<String>,
+        table: Option<String>,
     ) -> PyResult<Self> {
         if batch_size == 0 {
             return Err(PyValueError::new_err("batch_size must be at least 1"));
@@ -187,20 +223,31 @@ impl RowReader {
             max_rows,
             quote,
             comment,
+            sheet,
+            table,
         );
 
         Ok(Self {
-            stream: RowStream::open(&source)?,
+            stream: py.detach(|| RowStream::open(&source))?,
             batch_size,
-            rows_returned: 0,
+            current: 0,
+            rows_returned: Vec::new(),
+            next_row: None,
+
             extras: Vec::new(),
         })
+    }
+
+    /// The name of the table that the last batch belongs to.
+    #[getter]
+    fn table(&self) -> &str {
+        self.stream.table_name(self.current)
     }
 
     #[getter]
     fn columns(&self) -> Vec<String> {
         self.stream
-            .columns()
+            .columns(self.current)
             .into_iter()
             .map(|column| column.name)
             .collect()
@@ -208,18 +255,18 @@ impl RowReader {
 
     /// How the file is being read, such as its encoding and delimiter.
     #[getter]
-    fn settings<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        settings_dict(py, &self.stream.report.settings)
+    fn settings<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        make_settings(py, &self.stream.report.settings)
     }
 
     /// Returns the issues found since the last call.
-    fn take_issues<'py>(&mut self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
-        issue_dicts(py, std::mem::take(&mut self.stream.report.issues))
+    fn take_issues<'py>(&mut self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        make_issues(py, std::mem::take(&mut self.stream.report.issues))
     }
 
     /// Returns the extra values found since the last call.
-    fn take_extra<'py>(&mut self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
-        extra_dicts(py, std::mem::take(&mut self.extras))
+    fn take_extra<'py>(&mut self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        make_extras(py, std::mem::take(&mut self.extras))
     }
 
     fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
@@ -240,23 +287,42 @@ impl RowReader {
 impl RowReader {
     /// Reads the next rows without using Python.
     fn next_batch(&mut self) -> Result<Vec<Vec<Option<String>>>, ReadError> {
-        let mut batch = Vec::new();
+        let mut batch: Vec<Vec<Option<String>>> = Vec::new();
 
         while batch.len() < self.batch_size {
-            let row = match self.stream.next() {
-                Some(row) => row?,
-                None => break,
+            let (table, row) = match self.next_row.take() {
+                Some(next) => next,
+                None => match self.stream.next() {
+                    Some(row) => (self.stream.table(), row?),
+                    None => break,
+                },
             };
 
+            // Every batch has rows of only one table.
+            if table != self.current {
+                if !batch.is_empty() {
+                    self.next_row = Some((table, row));
+                    break;
+                }
+                self.current = table;
+            }
+            if self.rows_returned.len() <= table {
+                self.rows_returned.resize(table + 1, 0);
+            }
             if let Some(values) = row.extra {
                 self.extras.push(Extra {
-                    row: self.rows_returned,
+                    row: self.rows_returned[table],
                     line: row.ptr.line,
                     values,
                 });
             }
-            self.rows_returned += 1;
+            self.rows_returned[table] += 1;
             batch.push(row.values);
+        }
+
+        // Columns can be found in the middle of a batch.
+        for values in &mut batch {
+            values.resize(self.stream.width(self.current), None);
         }
 
         Ok(batch)

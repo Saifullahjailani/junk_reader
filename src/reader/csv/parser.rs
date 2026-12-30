@@ -4,7 +4,8 @@ use super::detector::{self, SAMPLE_LINES};
 use super::spliter::Spliter;
 use super::table_start;
 use crate::primitives::{Dialect, Issue, IssueType, Pointer, ReadOptions, Record, Source};
-use crate::reader::text::{Line, TextReader};
+use crate::reader::file_kind::Format;
+use crate::reader::text::TextReader;
 use crate::reader::{Parser, ReadError};
 
 /// A quoted value can continue over this many extra lines.
@@ -31,7 +32,7 @@ impl CsvParser {
             return Err(ReadError::EmptyOption("comment"));
         }
 
-        let mut text = TextReader::open(&source.path, options.encoding.as_deref())?;
+        let mut text = TextReader::open(&source.path, options.encoding.as_deref(), Format::Csv)?;
         let mut delimiter = options.delimiter.clone();
         let mut skipped = Vec::new();
 
@@ -100,14 +101,9 @@ impl CsvParser {
             text,
         };
 
-        if parser.text.guessed() {
-            parser.header_issues.push(Issue::new(
-                IssueType::ENCODING,
-                Pointer::new(parser.table.clone(), 1),
-                format!("guessed {} for the whole file", parser.text.encoding()),
-                "",
-            ));
-        }
+        parser
+            .header_issues
+            .extend(parser.text.guess_issue(&parser.table));
 
         if parser.quoted_lines {
             parser.header_issues.push(Issue::new(
@@ -155,17 +151,6 @@ impl CsvParser {
 
         Ok(parser)
     }
-
-    fn encoding_issue(&self, line: &Line) -> Option<Issue> {
-        line.problem.as_ref().map(|problem| {
-            Issue::new(
-                IssueType::ENCODING,
-                Pointer::new(self.table.clone(), self.text.line()),
-                problem.as_str(),
-                line.text.clone(),
-            )
-        })
-    }
 }
 
 impl Parser for CsvParser {
@@ -203,7 +188,11 @@ impl Iterator for CsvParser {
             Err(error) => return Some(Err(error.into())),
         };
         let ptr = Pointer::new(self.table.clone(), self.text.line());
-        let mut issues: Vec<Issue> = self.encoding_issue(&first).into_iter().collect();
+        let mut issues: Vec<Issue> = self
+            .text
+            .line_issue(&self.table, &first)
+            .into_iter()
+            .collect();
 
         if let Some(comment) = &self.comment
             && first.text.trim_start().starts_with(comment)
@@ -234,7 +223,7 @@ impl Iterator for CsvParser {
                 Some(Ok(line)) => {
                     spliter.feed("\n");
                     spliter.feed(&line.text);
-                    extra_issues.extend(self.encoding_issue(&line));
+                    extra_issues.extend(self.text.line_issue(&self.table, &line));
                     extra.push(line);
                 }
                 Some(Err(error)) => return Some(Err(error.into())),

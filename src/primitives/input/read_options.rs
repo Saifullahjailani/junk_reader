@@ -11,5 +11,7 @@ pub struct ReadOptions {
     pub null_values: Vec<String>,
     pub skip_rows: Option<usize>,
     pub max_rows: Option<usize>,
-    pub comment: Option<String>, // skip lines that start with this
+    pub comment: Option<String>,   // skip lines that start with this
+    pub sheet: Option<String>,     // only for Excel files
+    pub sql_table: Option<String>, // only for SQL dumps
 }

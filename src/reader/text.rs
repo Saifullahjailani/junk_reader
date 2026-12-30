@@ -1,25 +1,34 @@
 use std::{
+    borrow::Cow,
     collections::VecDeque,
     fs::File,
     io::{self, BufRead, BufReader, Read},
     path::Path,
+    sync::Arc,
 };
 
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{CoderResult, Decoder, Encoding, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252};
 
+use crate::primitives::{Issue, IssueType, Pointer};
+
 use super::{
     ReadError,
-    file_kind::{binary_kind, text_kind},
+    file_kind::{Format, binary_kind, text_kind},
+    sql::encoding::{BinaryValues, declared},
 };
 
 /// How much of the file is used to guess the encoding.
 const SAMPLE_BYTES: usize = 64 * 1024;
+/// JSON files can hold everything on one line, so longer lines come in pieces.
+const PIECE_BYTES: u64 = 64 * 1024;
 
 pub struct Line {
     pub text: String,
     /// What was wrong with the encoding of this line, if anything.
     pub problem: Option<String>,
+    /// False when this is the next piece of a very long line.
+    pub new_line: bool,
 }
 
 /// Reads any text file line by line, and turns it into UTF-8.
@@ -27,15 +36,20 @@ pub struct TextReader {
     input: Box<dyn BufRead + Send + Sync>,
     encoding: &'static Encoding,
     guessed: bool,
-    old_text: EncodingDetector, // learns from every line that is not UTF-8
-    pending: VecDeque<Line>,    // lines to read again
+    /// The encoding that an SQL dump names itself.
+    declared: Option<&'static Encoding>,
+    binary_values: Option<BinaryValues>, // only in SQL dumps
+    old_text: EncodingDetector,          // learns from every line that is not UTF-8
+    pending: VecDeque<Line>,             // lines to read again
     line: usize,
     line_end: u8,
+    piece: u64, // the longest text that is read at once
+    inside_line: bool,
 }
 
 impl TextReader {
     /// Detects the encoding when `encoding` is `None`.
-    pub fn open(path: &Path, encoding: Option<&str>) -> Result<Self, ReadError> {
+    pub fn open(path: &Path, encoding: Option<&str>, format: Format) -> Result<Self, ReadError> {
         let chosen = match encoding {
             Some(name) => Some(
                 Encoding::for_label(name.as_bytes())
@@ -52,11 +66,19 @@ impl TextReader {
 
         let not_a_table = |kind| ReadError::NotATable {
             kind,
+            format,
             path: path.display().to_string(),
         };
 
+        let is_sql = format == Format::Sql;
+        let without_binary = match is_sql {
+            true => BinaryValues::default().convert(sample, true),
+            false => Cow::Borrowed(sample),
+        };
+        let declared = is_sql.then(|| declared(sample)).flatten();
+
         let mut old_text = EncodingDetector::new(Iso2022JpDetection::Deny);
-        for line in sample.split(|b| matches!(b, b'\n' | b'\r')) {
+        for line in without_binary.split(|b| matches!(b, b'\n' | b'\r')) {
             if std::str::from_utf8(line).is_err() {
                 old_text.feed(line, false);
                 old_text.feed(b"\n", false);
@@ -68,17 +90,19 @@ impl TextReader {
         let (encoding, guessed) = match (marker, chosen) {
             (Some((encoding, _)), _) => (encoding, false),
             (None, Some(encoding)) => (encoding, false),
-            (None, None) => match detect(sample) {
-                Some(encoding) => (encoding, false),
-                None => (old_encoding(&old_text), true),
+            (None, None) => match (detect(&without_binary), declared) {
+                (Some(encoding), _) => (encoding, false),
+                (None, Some(encoding)) => (encoding, false),
+                (None, None) => (old_encoding(&old_text), true),
             },
         };
         // UTF-16 has many zero bytes, so it would look like a binary file.
         if encoding.is_ascii_compatible()
-            && let Some(kind) = binary_kind(sample)
+            && let Some(kind) = binary_kind(&without_binary, format)
         {
             return Err(not_a_table(kind));
         }
+        drop(without_binary);
         file.consume(marker.map_or(0, |(_, length)| length));
 
         // Encodings such as UTF-16 must be converted before looking for line breaks.
@@ -93,7 +117,7 @@ impl TextReader {
         };
 
         let start = input.fill_buf()?;
-        if let Some(kind) = text_kind(start) {
+        if let Some(kind) = text_kind(start, format) {
             return Err(not_a_table(kind));
         }
         let line_end = detect_line_end(start);
@@ -102,10 +126,18 @@ impl TextReader {
             input,
             encoding,
             guessed,
+            declared,
+            binary_values: is_sql.then(BinaryValues::default),
             old_text,
             pending: VecDeque::new(),
             line: 0,
             line_end,
+            piece: if format == Format::Csv {
+                u64::MAX
+            } else {
+                PIECE_BYTES
+            },
+            inside_line: false,
         })
     }
 
@@ -113,9 +145,34 @@ impl TextReader {
         self.encoding.name()
     }
 
-    /// True when the encoding is only a guess that could be wrong.
-    pub fn guessed(&self) -> bool {
-        self.guessed
+    /// Says that the encoding of the whole file is a guess.
+    pub fn guess_issue(&self, table: &Arc<str>) -> Option<Issue> {
+        self.guessed.then(|| {
+            let fix = format!("guessed {} for the whole file", self.encoding());
+            let ptr = Pointer::new(table.clone(), 1);
+            Issue::new(IssueType::ENCODING, ptr, fix, "")
+        })
+    }
+
+    /// Says what was wrong with the encoding of the last line.
+    pub fn line_issue(&self, table: &Arc<str>, line: &Line) -> Option<Issue> {
+        line.problem.as_ref().map(|problem| {
+            let ptr = Pointer::new(table.clone(), self.line);
+            Issue::new(
+                IssueType::ENCODING,
+                ptr,
+                problem.as_str(),
+                line.text.clone(),
+            )
+        })
+    }
+
+    /// False when the next text belongs to the same line.
+    pub fn line_ended(&self) -> bool {
+        match self.pending.front() {
+            Some(line) => line.new_line,
+            None => !self.inside_line,
+        }
     }
 
     /// The number of the last line that was read.
@@ -131,13 +188,13 @@ impl TextReader {
                 Err(error) => return Some(Err(error)),
             },
         };
-        self.line += 1;
+        self.line += usize::from(line.new_line);
         Some(Ok(line))
     }
 
     /// Puts lines back, so they are read again.
     pub fn put_back(&mut self, lines: Vec<Line>) {
-        self.line -= lines.len();
+        self.line -= lines.iter().filter(|line| line.new_line).count();
         for line in lines.into_iter().rev() {
             self.pending.push_front(line);
         }
@@ -159,12 +216,49 @@ impl TextReader {
             .collect())
     }
 
+    /// Looks at the next lines, until they have about this many bytes.
+    pub fn peek_bytes(&mut self, bytes: usize) -> io::Result<Vec<&str>> {
+        let mut found: usize = self.pending.iter().map(|line| line.text.len() + 1).sum();
+        while found < bytes {
+            let Some(line) = self.read_line()? else {
+                break;
+            };
+            found += line.text.len() + 1;
+            self.pending.push_back(line);
+        }
+        Ok(self.pending.iter().map(|line| line.text.as_str()).collect())
+    }
+
+    /// Removes the start of the lines that `peek_bytes` gave. Every line
+    /// counts one byte more than its text, for the line break.
+    pub fn skip_bytes(&mut self, mut bytes: usize) {
+        while let Some(line) = self.pending.front_mut() {
+            if bytes <= line.text.len() {
+                line.text.drain(..bytes);
+                // The rest is only a piece of its line.
+                self.line += usize::from(line.new_line);
+                line.new_line = false;
+                return;
+            }
+            bytes -= line.text.len() + 1;
+            self.line += usize::from(line.new_line);
+            self.pending.pop_front();
+        }
+    }
+
     /// Reads one line from the file. Gives `None` at the end.
     fn read_line(&mut self) -> io::Result<Option<Line>> {
         let mut bytes = Vec::new();
-        if self.input.read_until(self.line_end, &mut bytes)? == 0 {
+        let mut start = (&mut self.input).take(self.piece);
+        if start.read_until(self.line_end, &mut bytes)? == 0 {
             return Ok(None);
         }
+        if bytes.len() as u64 == self.piece && !bytes.ends_with(&[self.line_end]) {
+            self.finish_piece(&mut bytes)?;
+        }
+
+        let new_line = !self.inside_line;
+        self.inside_line = !bytes.ends_with(&[self.line_end]);
 
         if bytes.ends_with(&[self.line_end]) {
             bytes.pop();
@@ -173,30 +267,61 @@ impl TextReader {
             }
         }
 
-        Ok(Some(self.decode(bytes)))
+        if let Some(values) = &mut self.binary_values
+            && let Cow::Owned(changed) = values.convert(&bytes, new_line)
+        {
+            bytes = changed;
+        }
+        let (text, problem) = self.decode(bytes);
+        Ok(Some(Line {
+            text,
+            problem,
+            new_line,
+        }))
     }
 
-    fn decode(&mut self, bytes: Vec<u8>) -> Line {
+    /// Ends a piece after a comma or a tag, because no letter in any encoding is
+    /// cut in half there.
+    fn finish_piece(&mut self, bytes: &mut Vec<u8>) -> io::Result<()> {
+        loop {
+            let next = self.input.fill_buf()?;
+            let end = next
+                .iter()
+                .position(|b| matches!(*b, b',' | b'>') || *b == self.line_end);
+            let length = end.map_or(next.len(), |end| end + 1);
+            bytes.extend_from_slice(&next[..length]);
+            self.input.consume(length);
+            if end.is_some() || length == 0 {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Gives the text, and what was wrong with its encoding.
+    fn decode(&mut self, bytes: Vec<u8>) -> (String, Option<String>) {
         let is_utf8 = self.encoding == UTF_8 || !self.encoding.is_ascii_compatible();
 
         // The user chose another encoding: always use it.
         if !is_utf8 && !self.guessed {
             let (text, bad) = self.encoding.decode_without_bom_handling(&bytes);
-            return Line {
-                text: text.into_owned(),
-                problem: bad.then(|| "replaced unreadable characters".to_string()),
-            };
+            let problem = bad.then(|| "replaced unreadable characters".to_string());
+            return (text.into_owned(), problem);
         }
 
         match String::from_utf8(bytes) {
-            Ok(text) => Line {
-                text,
-                problem: None,
-            },
+            Ok(text) => (text, None),
             Err(error) => {
                 let bytes = error.as_bytes();
+                if self.binary_values.is_some()
+                    && let Some(text) = mostly_utf8(bytes)
+                {
+                    let problem = "replaced unreadable characters".to_string();
+                    return (text, Some(problem));
+                }
                 let encoding = if self.guessed {
                     self.encoding
+                } else if let Some(encoding) = self.declared {
+                    encoding
                 } else {
                     self.old_text.feed(bytes, false);
                     self.old_text.feed(b"\n", false);
@@ -204,13 +329,23 @@ impl TextReader {
                 };
 
                 let (text, bad) = encoding.decode_without_bom_handling(bytes);
-                Line {
-                    text: text.into_owned(),
-                    problem: (is_utf8 || bad).then(|| format!("read as {}", encoding.name())),
-                }
+                let problem = (is_utf8 || bad).then(|| format!("read as {}", encoding.name()));
+                (text.into_owned(), problem)
             }
         }
     }
+}
+
+/// One bad letter must not change the good ones, because a line of an SQL dump
+/// can hold thousands of rows. `None` when the text is in an older encoding.
+fn mostly_utf8(bytes: &[u8]) -> Option<String> {
+    let mut good = 0;
+    let mut bad = 0;
+    for chunk in bytes.utf8_chunks() {
+        good += chunk.valid().chars().filter(|c| !c.is_ascii()).count();
+        bad += usize::from(!chunk.invalid().is_empty());
+    }
+    (good > bad).then(|| String::from_utf8_lossy(bytes).into_owned())
 }
 
 /// Old Mac files end their lines with `\r` and have no `\n` at all.

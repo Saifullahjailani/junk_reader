@@ -22,6 +22,11 @@ impl Checker {
         self.width.unwrap_or(0)
     }
 
+    /// Used when new columns are found while the file is being read.
+    pub fn set_width(&mut self, width: usize) {
+        self.width = Some(width);
+    }
+
     fn is_header(&self, values: &[String]) -> bool {
         let same = |(a, b): (&String, &String)| a.trim() == b.trim();
         !self.headers.is_empty()

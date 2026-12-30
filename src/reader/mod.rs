@@ -1,13 +1,21 @@
+mod columns;
 mod csv;
 mod error;
+mod excel;
 mod file_kind;
 mod jsonl;
+mod sql;
 mod text;
 mod traits;
+mod xml;
 
 pub use csv::CsvReader;
 pub use error::ReadError;
+pub use excel::ExcelReader;
+pub use jsonl::{JsonReader, JsonlReader};
+pub use sql::SqlReader;
 pub use traits::{Parser, Reader};
+pub use xml::XmlReader;
 
 use crate::primitives::Source;
 
@@ -19,7 +27,14 @@ pub fn open(source: &Source) -> Result<Box<dyn Parser>, ReadError> {
         .unwrap_or_default()
         .to_lowercase();
 
-    let readers: Vec<Box<dyn Reader>> = vec![Box::new(CsvReader)];
+    let readers: Vec<Box<dyn Reader>> = vec![
+        Box::new(CsvReader),
+        Box::new(JsonlReader),
+        Box::new(JsonReader),
+        Box::new(XmlReader),
+        Box::new(ExcelReader),
+        Box::new(SqlReader),
+    ];
 
     for reader in readers {
         if reader.extensions().contains(&ext.as_str()) {

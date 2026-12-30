@@ -1,5 +1,6 @@
 from os import PathLike
-from typing import Any
+
+from junk_reader.models import Extra, Issue, ReadResult, Settings
 
 class RowReader:
     def __init__(
@@ -14,15 +15,21 @@ class RowReader:
         max_rows: int | None = None,
         quote: str | None = None,
         comment: str | None = None,
+        sheet: str | None = None,
+        table: str | None = None,
     ) -> None: ...
     @property
-    def columns(self) -> list[str]: ...
+    def table(self) -> str:
+        """The name of the table that the last batch belongs to."""
     @property
-    def settings(self) -> dict[str, str]:
-        """How the file is being read: encoding, delimiter, quote and has_header."""
-    def take_issues(self) -> list[dict[str, Any]]:
+    def columns(self) -> list[str]:
+        """The columns of this table found so far. New ones can follow at the end."""
+    @property
+    def settings(self) -> Settings:
+        """How the file is being read, such as its encoding."""
+    def take_issues(self) -> list[Issue]:
         """Return the issues found since the last call."""
-    def take_extra(self) -> list[dict[str, Any]]:
+    def take_extra(self) -> list[Extra]:
         """Return the extra values found since the last call."""
     def __iter__(self) -> RowReader: ...
     def __next__(self) -> list[list[str | None]]: ...
@@ -37,4 +44,7 @@ def read(
     max_rows: int | None = None,
     quote: str | None = None,
     comment: str | None = None,
-) -> dict[str, Any]: ...
+    sheet: str | None = None,
+    table: str | None = None,
+) -> ReadResult:
+    """Read a whole file. Use RowReader for very large files."""

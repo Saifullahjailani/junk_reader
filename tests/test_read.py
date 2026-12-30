@@ -220,3 +220,26 @@ def test_max_rows(tmp_path):
 
     reader = junk_reader.RowReader(path, batch_size=2, max_rows=3)
     assert [len(batch) for batch in reader] == [2, 1]
+
+
+def test_extra_values(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text("id,name\n1,ali\n\n2,sara,x,y\n")
+
+    result = junk_reader.read(path)
+
+    assert result["rows"] == [["1", "ali"], ["2", "sara"]]
+    assert result["extra"] == [{"row": 1, "line": 4, "values": ["x", "y"]}]
+
+
+def test_extra_values_in_batches(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text("id\n1\n2,x\n3\n4,y\n")
+
+    reader = junk_reader.RowReader(path, batch_size=2)
+
+    next(reader)
+    assert reader.take_extra() == [{"row": 1, "line": 3, "values": ["x"]}]
+    next(reader)
+    assert reader.take_extra() == [{"row": 3, "line": 5, "values": ["y"]}]
+    assert reader.take_extra() == []

@@ -69,6 +69,25 @@ fn issue_dicts(py: Python<'_>, issues: Vec<Issue>) -> PyResult<Vec<Bound<'_, PyD
     Ok(items)
 }
 
+/// Values that did not fit in the columns of a row.
+struct Extra {
+    row: usize, // position in the returned rows, starting at 0
+    line: usize,
+    values: Vec<String>,
+}
+
+fn extra_dicts(py: Python<'_>, extras: Vec<Extra>) -> PyResult<Vec<Bound<'_, PyDict>>> {
+    let mut items = Vec::new();
+    for extra in extras {
+        let item = PyDict::new(py);
+        item.set_item("row", extra.row)?;
+        item.set_item("line", extra.line)?;
+        item.set_item("values", extra.values)?;
+        items.push(item);
+    }
+    Ok(items)
+}
+
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (path, delimiter=None, has_header=true, null_values=Vec::new(), encoding=None, skip_rows=0, max_rows=None))]
@@ -99,13 +118,22 @@ pub fn read(
     }
 
     let mut rows = Vec::new();
+    let mut extras = Vec::new();
     for row in table.rows {
+        if let Some(values) = row.extra {
+            extras.push(Extra {
+                row: rows.len(),
+                line: row.ptr.line,
+                values,
+            });
+        }
         rows.push(row.values);
     }
 
     let result = PyDict::new(py);
     result.set_item("columns", columns)?;
     result.set_item("rows", rows)?;
+    result.set_item("extra", extra_dicts(py, extras)?)?;
     result.set_item("settings", settings_dict(py, &report.settings)?)?;
     result.set_item("issues", issue_dicts(py, report.issues)?)?;
     Ok(result)
@@ -115,6 +143,8 @@ pub fn read(
 pub struct RowReader {
     stream: RowStream,
     batch_size: usize,
+    rows_returned: usize,
+    extras: Vec<Extra>,
 }
 
 #[pymethods]
@@ -149,6 +179,8 @@ impl RowReader {
         Ok(Self {
             stream: RowStream::open(&source)?,
             batch_size,
+            rows_returned: 0,
+            extras: Vec::new(),
         })
     }
 
@@ -172,6 +204,11 @@ impl RowReader {
         issue_dicts(py, std::mem::take(&mut self.stream.report.issues))
     }
 
+    /// Returns the extra values found since the last call.
+    fn take_extra<'py>(&mut self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        extra_dicts(py, std::mem::take(&mut self.extras))
+    }
+
     fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
         slf
     }
@@ -180,10 +217,20 @@ impl RowReader {
         let mut batch = Vec::new();
 
         while batch.len() < self.batch_size {
-            match self.stream.next() {
-                Some(row) => batch.push(row?.values),
+            let row = match self.stream.next() {
+                Some(row) => row?,
                 None => break,
+            };
+
+            if let Some(values) = row.extra {
+                self.extras.push(Extra {
+                    row: self.rows_returned,
+                    line: row.ptr.line,
+                    values,
+                });
             }
+            self.rows_returned += 1;
+            batch.push(row.values);
         }
 
         if batch.is_empty() {

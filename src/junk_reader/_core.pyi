@@ -20,6 +20,8 @@ class RowReader:
         """How the file is being read: encoding, delimiter and quote."""
     def take_issues(self) -> list[dict[str, Any]]:
         """Return the issues found since the last call."""
+    def take_extra(self) -> list[dict[str, Any]]:
+        """Return the extra values found since the last call."""
     def __iter__(self) -> RowReader: ...
     def __next__(self) -> list[list[str | None]]: ...
 

@@ -18,17 +18,19 @@ print(result.columns, result.rows, result.issues)
 
 ## Install
 
-junk-reader is not on PyPI yet, so it is built from source. You need Python 3.12 or newer and [Rust](https://rustup.rs). Download this project, then install it from its folder:
+You need Python 3.12 or newer:
 
 ```bash
-pip install /path/to/junk-reader
+pip install junk-reader
 ```
 
 Or with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv add /path/to/junk-reader
+uv add junk-reader
 ```
+
+There are ready-made packages for Linux, macOS and Windows. On other systems `pip` builds it from source, which needs [Rust](https://rustup.rs).
 
 The package is called `junk-reader`, but in Python you write `import junk_reader`.
 
@@ -419,11 +421,15 @@ Run the Rust tests:
 cargo test
 ```
 
+On Linux and Windows, use `cargo test --no-default-features`.
+
 Run the Python tests:
 
 ```bash
 uv run pytest
 ```
+
+To publish a new version, change it in `pyproject.toml` and `Cargo.toml`, then push a tag such as `v0.2.0`. GitHub runs all tests, and publishes to PyPI only if they pass.
 
 The code is in `src`:
 

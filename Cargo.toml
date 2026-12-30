@@ -1,6 +1,8 @@
 [package]
 name = "junk-reader"
-version = "0.1.0"
+version = "0.2.0"
+license = "MIT"
+publish = false # only on PyPI
 edition = "2024"
 
 [lib]
@@ -8,13 +10,18 @@ name = "_core"
 # "cdylib" is necessary to produce a shared library for Python to import from.
 crate-type = ["cdylib"]
 
+[features]
+default = ["extension-module"]
+# Tells pyo3 to build an extension module, which is not linked with libpython.
+# On Linux and Windows, run the tests without it: cargo test --no-default-features
+extension-module = ["pyo3/extension-module"]
+
 [dependencies]
 calamine = "0.41.0"
 chardetng = "1.0.0"
 encoding_rs = "0.8.44"
-# "extension-module" tells pyo3 we want to build an extension module (skips linking against libpython.so)
 # "abi3-py39" tells pyo3 (and maturin) to build using the stable ABI with minimum Python version 3.9
-pyo3 = { version = "0.28.2", features = ["extension-module", "abi3-py39"] }
+pyo3 = { version = "0.28.2", features = ["abi3-py39"] }
 
 [dev-dependencies]
 serde_json = { version = "1.0.158", features = ["preserve_order", "arbitrary_precision"] }

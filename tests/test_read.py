@@ -433,3 +433,22 @@ def test_spaces_in_null_values_are_ignored(tmp_path):
     result = junk_reader.read(path, null_values=["NULL "])
 
     assert result["rows"] == [["1", None], ["2", None], ["3", "null"]]
+
+
+def test_backslash_quotes_and_spaces_before_quotes(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text(
+        "id,note,path\n"
+        '1,"a \\"b\\", c","C:\\files\\"\n'
+        '2, "x, y",z\n'
+        '3,"say \\"hi\\"\nbye",z\n'
+    )
+
+    result = junk_reader.read(path)
+
+    assert result["rows"] == [
+        ["1", 'a "b", c', "C:\\files\\"],
+        ["2", "x, y", "z"],
+        ["3", 'say "hi"\nbye', "z"],
+    ]
+    assert result["issues"] == []

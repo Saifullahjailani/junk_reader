@@ -122,6 +122,7 @@ result["rows"]
 - Detection is a guess from the start of the file. Check `settings`, and pass the option yourself if a guess is wrong.
 - Older encodings other than Windows-1252 are not detected, so pass `encoding` for those files.
 - A header is found by comparing the first row with the rows below it. When a file has only words, there may be nothing to compare, and the first row is treated as the header. Pass `has_header=False` if it is not.
+- Quotes inside a quoted value can be written as `""` or `\"`.
 - A quoted value can continue over at most 100 extra lines.
 
 ## Development

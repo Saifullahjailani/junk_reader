@@ -4,7 +4,6 @@ use crate::primitives::Issue;
 pub struct Report {
     pub table: String,
     pub settings: Vec<(&'static str, String)>, // how the file was read
-    pub rows_read: usize,
     pub rows_clean: usize,
     pub rows_fixed: usize,
     pub rows_skipped: usize,
@@ -17,6 +16,10 @@ impl Report {
             table: table.into(),
             ..Default::default()
         }
+    }
+
+    pub fn rows_read(&self) -> usize {
+        self.rows_clean + self.rows_fixed + self.rows_skipped
     }
 
     pub fn add_issue(&mut self, issue: Issue) {

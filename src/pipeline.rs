@@ -70,7 +70,6 @@ impl Iterator for RowStream {
                 Err(error) => return Some(Err(error)),
             };
             let (row, issues) = self.checker.check(record);
-            self.report.rows_read += 1;
 
             let clean = issues
                 .iter()
@@ -143,7 +142,7 @@ mod tests {
         assert_eq!(table.rows[0].values[1], Some("ali".to_string()));
         assert_eq!(table.rows[2].values[1], None);
 
-        assert_eq!(report.rows_read, 5);
+        assert_eq!(report.rows_read(), 5);
         assert_eq!(report.rows_clean, 2);
         assert_eq!(report.rows_fixed, 2);
         assert_eq!(report.rows_skipped, 1);

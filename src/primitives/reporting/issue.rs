@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::primitives::Pointer;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -19,7 +21,7 @@ pub struct Issue {
     pub issue_type: IssueType,
     pub ptr: Pointer,
     pub fix: String,
-    pub before: String,
+    pub before: Arc<str>, // shared when a row has several issues
     pub after: Option<Vec<String>>,
 }
 
@@ -28,7 +30,7 @@ impl Issue {
         issue_type: IssueType,
         ptr: Pointer,
         fix: impl Into<String>,
-        before: impl Into<String>,
+        before: impl Into<Arc<str>>,
     ) -> Self {
         Self {
             issue_type,

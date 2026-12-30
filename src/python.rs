@@ -59,7 +59,7 @@ fn issue_dicts(py: Python<'_>, issues: Vec<Issue>) -> PyResult<Vec<Bound<'_, PyD
         item.set_item("type", format!("{:?}", issue.issue_type))?;
         item.set_item("line", issue.ptr.line)?;
         item.set_item("fix", issue.fix)?;
-        item.set_item("before", issue.before)?;
+        item.set_item("before", &*issue.before)?;
         items.push(item);
     }
     Ok(items)

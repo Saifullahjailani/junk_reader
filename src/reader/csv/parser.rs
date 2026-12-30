@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::detector::{self, SAMPLE_LINES};
 use super::spliter::Spliter;
 use crate::primitives::{Dialect, Issue, IssueType, Pointer, Record, Source};
@@ -8,7 +10,7 @@ use crate::reader::{Parser, ReadError};
 const MAX_QUOTED_LINES: usize = 100;
 
 pub struct CsvParser {
-    table: String,
+    table: Arc<str>,
     dialect: Dialect,
     headers: Vec<String>,
     header_issues: Vec<Issue>,
@@ -22,7 +24,7 @@ impl CsvParser {
         let dialect = detector::detect(&text.peek(SAMPLE_LINES)?, options);
 
         let mut parser = Self {
-            table: source.table.clone(),
+            table: source.table.as_str().into(),
             dialect,
             headers: Vec::new(),
             header_issues: Vec::new(),
@@ -32,7 +34,7 @@ impl CsvParser {
         if parser.text.guessed() {
             parser.header_issues.push(Issue::new(
                 IssueType::ENCODING,
-                Pointer::new(source.table.clone(), 1),
+                Pointer::new(parser.table.clone(), 1),
                 format!("guessed {} for the whole file", parser.text.encoding()),
                 "",
             ));

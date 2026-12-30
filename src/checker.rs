@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use crate::primitives::{Issue, IssueType, Record, Row};
 
@@ -51,17 +51,27 @@ impl Checker {
         while row.values.len() < width {
             row.add_value(None::<String>);
         }
-        row.set_digest();
+
+        let mut found_issues = Vec::new();
         if found < width {
             let fix = format!("filled {} missing", width - found);
-            issues.push(Issue::new(IssueType::SHORT, ptr.clone(), fix, raw.clone()));
+            found_issues.push((IssueType::SHORT, fix));
         } else if found > width {
             let fix = format!("moved {} to extra", found - width);
-            issues.push(Issue::new(IssueType::LONG, ptr.clone(), fix, raw.clone()));
+            found_issues.push((IssueType::LONG, fix));
         }
-        let digest = u128::from_str_radix(&row.sha256_digest[..32], 16).unwrap();
+
+        // Half of the digest is enough to recognise a repeated row.
+        let digest = u128::from_be_bytes(row.digest()[..16].try_into().unwrap());
         if !self.seen.insert(digest) {
-            issues.push(Issue::new(IssueType::REPEATED, ptr, "kept", raw));
+            found_issues.push((IssueType::REPEATED, "kept".to_string()));
+        }
+
+        if !found_issues.is_empty() {
+            let raw: Arc<str> = raw.into(); // one copy for all issues
+            for (issue_type, fix) in found_issues {
+                issues.push(Issue::new(issue_type, ptr.clone(), fix, raw.clone()));
+            }
         }
         (Some(row), issues)
     }
@@ -111,6 +121,18 @@ mod tests {
         let (row, issues) = checker().check(record(2, &["1", "ali", "x"]));
         assert_eq!(row.unwrap().extra, ["x"]);
         assert_eq!(issues[0].issue_type, IssueType::LONG);
+    }
+
+    #[test]
+    fn issues_share_the_original_text() {
+        let mut checker = checker();
+        checker.check(record(2, &["1"]));
+        let (_, issues) = checker.check(record(3, &["1"]));
+
+        assert_eq!(issues[0].issue_type, IssueType::SHORT);
+        assert_eq!(issues[1].issue_type, IssueType::REPEATED);
+        assert!(Arc::ptr_eq(&issues[0].before, &issues[1].before));
+        assert!(Arc::ptr_eq(&issues[0].ptr.table, &issues[1].ptr.table));
     }
 
     #[test]

@@ -1,5 +1,7 @@
 use super::header_check::has_header;
+use super::sample::split_rows;
 use super::spliter::Spliter;
+use super::table_start::is_text;
 use crate::primitives::{Dialect, ReadOptions};
 
 /// How many lines are used to guess the dialect.
@@ -22,6 +24,84 @@ pub fn detect(lines: &[&str], options: &ReadOptions) -> Dialect {
         .unwrap_or_else(|| has_header(lines, &dialect, &options.null_values));
 
     dialect
+}
+
+/// Some exports put quotes around whole lines, like "1,ali". Returns the rows
+/// without those quotes, or `None` when the file is not written like that.
+pub fn open_quoted_lines(lines: &[&str], options: &ReadOptions) -> Option<Vec<String>> {
+    let quote = options.quote.unwrap_or_else(|| detect_quote(lines));
+    let whole_line = Dialect {
+        delimiter: String::new(), // never splits
+        quote: Some(quote),
+        ..Default::default()
+    };
+
+    let mut opened = Vec::new();
+    let mut result = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        // A value can hold a line break, so a row can use several lines.
+        let mut spliter = Spliter::new(&whole_line);
+        spliter.feed(lines[index]);
+        let mut end = index + 1;
+        while spliter.in_quotes() && end < lines.len() {
+            spliter.feed("\n");
+            spliter.feed(lines[end]);
+            end += 1;
+        }
+
+        let text_after = spliter.text_after_quotes || spliter.broken_quotes;
+        if spliter.after_quotes && !text_after {
+            let text = spliter.finish().concat();
+            opened.push(text.clone());
+            result.push(text);
+            index = end;
+        } else {
+            result.push(lines[index].to_string());
+            index += 1;
+        }
+    }
+    if opened.is_empty() {
+        return None;
+    }
+
+    let all: Vec<&str> = result.iter().map(String::as_str).collect();
+    let rows: Vec<&str> = without_comments(&all, options.comment.as_deref())
+        .into_iter()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+
+    // The header can be without quotes, but most other lines need them.
+    if rows.len() < 2 || opened.len() * 2 < rows.len() {
+        return None;
+    }
+
+    let mut dialect = Dialect {
+        quote: Some(quote),
+        ..Default::default()
+    };
+    dialect.delimiter = match &options.delimiter {
+        Some(delimiter) => delimiter.clone(),
+        None => detect_delimiter(&rows, &dialect),
+    };
+
+    // One column can hold text like "Kabul, Afghanistan" or "2,50".
+    let opened: Vec<&str> = opened.iter().map(String::as_str).collect();
+    let decimals =
+        dialect.delimiter == "," && only_decimal_commas(&rows.iter().collect::<Vec<_>>());
+    if decimals || is_text(&opened, &dialect.delimiter) {
+        return None;
+    }
+
+    // The lines must fit the first line, which is usually the header.
+    let width = |line: &&str| {
+        let mut spliter = Spliter::new(&dialect);
+        spliter.feed(line);
+        spliter.finish().len()
+    };
+    let first = width(&rows[0]);
+    let same = rows.iter().filter(|line| width(line) == first).count();
+    (first > 1 && same * 4 >= rows.len() * 3).then_some(result)
 }
 
 /// Lines like "# note" say nothing about the table. The first line stays,
@@ -74,11 +154,11 @@ fn detect_quote(lines: &[&str]) -> char {
 
 /// Picks the delimiter that gives the same number of values on most lines.
 fn detect_delimiter(lines: &[&str], dialect: &Dialect) -> String {
-    let lines: Vec<&&str> = lines
+    let filled: Vec<&&str> = lines
         .iter()
         .filter(|line| !line.trim().is_empty())
         .collect();
-    // lines that agree, not a decimal comma, delimiter length, values per line
+    // lines that agree, not a decimal comma, delimiter length, values per row
     let mut best = (0, false, 0, 0);
     let mut winner = dialect.delimiter.clone();
 
@@ -87,21 +167,21 @@ fn detect_delimiter(lines: &[&str], dialect: &Dialect) -> String {
             delimiter: delimiter.to_string(),
             ..dialect.clone()
         };
-        let widths: Vec<usize> = lines
-            .iter()
-            .map(|line| {
-                let mut spliter = Spliter::new(&candidate);
-                spliter.feed(line);
-                spliter.finish().len()
-            })
-            .collect();
+        let mut rows = split_rows(lines, &candidate);
+        rows.retain(|row| row.lines > 1 || !lines[row.line].trim().is_empty());
 
-        let decimal_comma = delimiter == "," && only_decimal_commas(&lines);
+        // A wrong delimiter cuts rows into more pieces, so count lines, not rows.
+        let total: usize = rows.iter().map(|row| row.lines).sum();
+        let decimal_comma = delimiter == "," && only_decimal_commas(&filled);
 
-        for &width in widths.iter().filter(|width| **width > 1) {
-            let agree = widths.iter().filter(|other| **other == width).count();
+        for width in rows.iter().map(|row| row.values.len()).filter(|w| *w > 1) {
+            let agree: usize = rows
+                .iter()
+                .filter(|row| row.values.len() == width)
+                .map(|row| row.lines)
+                .sum();
             let score = (agree, !decimal_comma, delimiter.len(), width);
-            if agree * 2 >= lines.len() && score > best {
+            if agree * 2 >= total && score > best {
                 best = score;
                 winner = delimiter.to_string();
             }
@@ -173,6 +253,46 @@ mod tests {
         let lines = ["id\tname", "# a, b", "# c, d", "# e, f", "", "1\tali"];
         assert_eq!(delimiter(&lines), "\t");
         assert_eq!(delimiter(&["no;name", "#1;ali", "#2;sara"]), ";");
+    }
+
+    fn opened(lines: &[&str]) -> Option<Vec<String>> {
+        open_quoted_lines(lines, &ReadOptions::default())
+    }
+
+    #[test]
+    fn opens_lines_that_are_fully_quoted() {
+        let lines = [r#""id,name""#, r#""1,ali""#, r#""2,""a, b""""#];
+        assert_eq!(opened(&lines).unwrap(), ["id,name", "1,ali", r#"2,"a, b""#]);
+
+        let lines = ["id;name", r#""1;ali""#, "", r#""2;sara""#];
+        assert_eq!(opened(&lines).unwrap(), ["id;name", "1;ali", "", "2;sara"]);
+    }
+
+    #[test]
+    fn normal_quoted_values_stay() {
+        for lines in [
+            vec![r#""id","name""#, r#""1","ali""#],
+            vec![r#""city""#, r#""Kabul,AF""#, r#""Paris,FR""#],
+            vec![r#""Kabul, AF""#, r#""Paris, FR""#],
+            vec![r#""2,50""#, r#""3,75""#],
+            vec!["id,name", "1,ali", "2,sara", r#""Smith,John""#],
+            vec!["id,name", "1,ali"],
+            vec![r#""id,name""#],
+        ] {
+            assert_eq!(opened(&lines), None, "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn line_breaks_in_values_do_not_hide_the_delimiter() {
+        let lines = [
+            "id\taddress\tname",
+            "1\t\"Street 5",
+            "Kabul\"\tSmith, John",
+            "2\t\"Street 6",
+            "Herat\"\tDoe, Jane",
+        ];
+        assert_eq!(delimiter(&lines), "\t");
     }
 
     #[test]

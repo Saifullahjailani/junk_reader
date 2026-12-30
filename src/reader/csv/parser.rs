@@ -16,6 +16,7 @@ pub struct CsvParser {
     headers: Vec<String>,
     header_line: usize,
     comment: Option<String>,
+    quoted_lines: bool, // whole lines are in quotes, like "1,ali"
     header_issues: Vec<Issue>,
     text: TextReader,
 }
@@ -56,8 +57,12 @@ impl CsvParser {
                     ..options.clone()
                 };
                 let sample = text.peek(SAMPLE_LINES)?;
-                let dialect = detector::detect(&sample, &options);
-                let above = table_start::find(&sample, &dialect, &options.null_values);
+                let above = if detector::open_quoted_lines(&sample, &options).is_some() {
+                    0
+                } else {
+                    let dialect = detector::detect(&sample, &options);
+                    table_start::find(&sample, &dialect, &options.null_values)
+                };
                 for _ in 0..above {
                     let line = text.next_line().transpose()?;
                     skipped.extend(line.map(|line| (text.line(), line)));
@@ -69,7 +74,20 @@ impl CsvParser {
             delimiter,
             ..options.clone()
         };
-        let dialect = detector::detect(&text.peek(SAMPLE_LINES)?, options);
+        let sample = text.peek(SAMPLE_LINES)?;
+        let opened = detector::open_quoted_lines(&sample, options);
+        let dialect = match &opened {
+            Some(lines) => {
+                let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+                let options = ReadOptions {
+                    quote: options.quote.or(detector::detect(&sample, options).quote),
+                    ..options.clone()
+                };
+                detector::detect(&lines, &options)
+            }
+            None => detector::detect(&sample, options),
+        };
+        let quoted_lines = opened.is_some();
 
         let mut parser = Self {
             table: source.table.as_str().into(),
@@ -77,6 +95,7 @@ impl CsvParser {
             headers: Vec::new(),
             header_line: 1,
             comment: options.comment.clone(),
+            quoted_lines,
             header_issues: Vec::new(),
             text,
         };
@@ -86,6 +105,15 @@ impl CsvParser {
                 IssueType::ENCODING,
                 Pointer::new(parser.table.clone(), 1),
                 format!("guessed {} for the whole file", parser.text.encoding()),
+                "",
+            ));
+        }
+
+        if parser.quoted_lines {
+            parser.header_issues.push(Issue::new(
+                IssueType::QUOTES,
+                Pointer::new(parser.table.clone(), parser.text.line() + 1),
+                "removed quotes around whole lines",
                 "",
             ));
         }
@@ -196,6 +224,7 @@ impl Iterator for CsvParser {
 
         let mut spliter = Spliter::new(&self.dialect);
         spliter.feed(&first.text);
+        let starts_quoted = spliter.in_quotes() || spliter.after_quotes;
 
         // A quoted value can continue on the next lines, up to the limit.
         let mut extra = Vec::new();
@@ -255,9 +284,19 @@ impl Iterator for CsvParser {
             raw.push_str(&line.text);
         }
 
+        let text_after_quotes = spliter.text_after_quotes;
+        let mut values = spliter.finish();
+        if self.quoted_lines && starts_quoted && !text_after_quotes && values.len() == 1 {
+            let mut inside = Spliter::new(&self.dialect);
+            inside.feed(&values[0]);
+            if !inside.in_quotes() && !inside.broken_quotes {
+                values = inside.finish();
+            }
+        }
+
         Some(Ok(Record {
             ptr,
-            values: spliter.finish(),
+            values,
             raw,
             issues,
         }))

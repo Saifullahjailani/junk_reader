@@ -629,3 +629,85 @@ def test_comment_cannot_be_empty(tmp_path):
 
     with pytest.raises(ValueError, match="comment cannot be empty"):
         junk_reader.read(path, comment="")
+
+
+@pytest.mark.parametrize(
+    ("data", "kind"),
+    [
+        (b"PK\x03\x04\x14\x00\x06\x00", "an Excel or zip file"),
+        (b"\x89PNG\r\n\x1a\n\x00\x00", "an image"),
+        (bytes(range(256)) * 10, "a binary file"),
+        (b"<html><body></body></html>\n", "a web page"),
+        (b'[{"id": 1, "name": "ali"}]\n', "a JSON file"),
+        ('{"id": 1}\n{"id": 2}\n'.encode("utf-16"), "a JSON file"),
+    ],
+)
+@pytest.mark.parametrize("read", [junk_reader.read, junk_reader.RowReader])
+def test_other_files_are_rejected(tmp_path, read, data, kind):
+    path = tmp_path / "users.csv"
+    path.write_bytes(data)
+
+    with pytest.raises(ValueError, match=f"this is {kind}, not a CSV file: .*users.csv"):
+        read(path)
+
+
+def test_json_inside_a_table_is_fine(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text('{"id": 1};ali\n{"id": 2};sara\n')
+
+    result = junk_reader.read(path, delimiter=";", has_header=False)
+
+    assert result["rows"] == [['{"id": 1}', "ali"], ['{"id": 2}', "sara"]]
+
+
+@pytest.mark.parametrize("header", ['"id,name,note"', "id,name,note"])
+def test_whole_lines_in_quotes(tmp_path, header):
+    path = tmp_path / "users.csv"
+    path.write_text(
+        f'{header}\n"1,ali,x"\n\n"2,""Smith, John"",y"\n"3,""two\nlines"",z"\n"4,omar"\n"5,sara,x"\n'
+    )
+
+    result = junk_reader.read(path)
+
+    assert result["columns"] == ["id", "name", "note"]
+    assert result["rows"] == [
+        ["1", "ali", "x"],
+        ["2", "Smith, John", "y"],
+        ["3", "two\nlines", "z"],
+        ["4", "omar", None],
+        ["5", "sara", "x"],
+    ]
+    assert [(i["type"], i["line"]) for i in result["issues"]] == [
+        ("QUOTES", 1),
+        ("BLANK", 3),
+        ("SHORT", 7),
+    ]
+
+
+def test_quoted_text_in_one_column_is_not_split(tmp_path):
+    path = tmp_path / "cities.csv"
+    path.write_text('"city"\n"Kabul,AF"\n"Paris,FR"\n')
+
+    result = junk_reader.read(path)
+
+    assert result["rows"] == [["Kabul,AF"], ["Paris,FR"]]
+    assert result["issues"] == []
+
+
+@pytest.mark.parametrize("skip_rows", [None, 1])
+def test_line_breaks_in_values_do_not_hide_the_table(tmp_path, skip_rows):
+    path = tmp_path / "users.csv"
+    path.write_text(
+        "My users\nid\taddress\tname\n"
+        '1\t"Street 5\n\nKabul"\tSmith, John\n'
+        '2\t"Street 6\nHerat"\tDoe, Jane\n'
+    )
+
+    result = junk_reader.read(path, skip_rows=skip_rows)
+
+    assert result["settings"]["delimiter"] == "\t"
+    assert result["columns"] == ["id", "address", "name"]
+    assert result["rows"] == [
+        ["1", "Street 5\n\nKabul", "Smith, John"],
+        ["2", "Street 6\nHerat", "Doe, Jane"],
+    ]

@@ -8,7 +8,10 @@ use std::{
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{CoderResult, Decoder, Encoding, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252};
 
-use super::ReadError;
+use super::{
+    ReadError,
+    file_kind::{binary_kind, text_kind},
+};
 
 /// How much of the file is used to guess the encoding.
 const SAMPLE_BYTES: usize = 64 * 1024;
@@ -47,6 +50,11 @@ impl TextReader {
         let mut file = BufReader::with_capacity(SAMPLE_BYTES, file);
         let sample = file.fill_buf().map_err(with_path)?;
 
+        let not_a_table = |kind| ReadError::NotATable {
+            kind,
+            path: path.display().to_string(),
+        };
+
         let mut old_text = EncodingDetector::new(Iso2022JpDetection::Deny);
         for line in sample.split(|b| matches!(b, b'\n' | b'\r')) {
             if std::str::from_utf8(line).is_err() {
@@ -65,6 +73,12 @@ impl TextReader {
                 None => (old_encoding(&old_text), true),
             },
         };
+        // UTF-16 has many zero bytes, so it would look like a binary file.
+        if encoding.is_ascii_compatible()
+            && let Some(kind) = binary_kind(sample)
+        {
+            return Err(not_a_table(kind));
+        }
         file.consume(marker.map_or(0, |(_, length)| length));
 
         // Encodings such as UTF-16 must be converted before looking for line breaks.
@@ -78,7 +92,11 @@ impl TextReader {
             }))
         };
 
-        let line_end = detect_line_end(input.fill_buf()?);
+        let start = input.fill_buf()?;
+        if let Some(kind) = text_kind(start) {
+            return Err(not_a_table(kind));
+        }
+        let line_end = detect_line_end(start);
 
         Ok(Self {
             input,

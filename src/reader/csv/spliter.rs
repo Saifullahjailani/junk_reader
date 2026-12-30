@@ -8,7 +8,7 @@ pub struct Spliter {
     current: String,     // the value being read
     in_quotes: bool,
     backslash_quotes: bool,      // this value has \" in it
-    after_quotes: bool,          // the closing quote of this value was read
+    pub after_quotes: bool,      // the closing quote of this value was read
     many_lines: bool,            // this value continued on another line
     pub text_after_quotes: bool, // like "ali" x
     pub broken_quotes: bool,     // the same, in a value of many lines

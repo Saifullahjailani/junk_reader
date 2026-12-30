@@ -1,5 +1,6 @@
 mod csv;
 mod error;
+mod file_kind;
 mod text;
 mod traits;
 

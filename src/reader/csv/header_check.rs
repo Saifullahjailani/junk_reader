@@ -1,4 +1,4 @@
-use super::spliter::Spliter;
+use super::sample::{SampleRow, split_rows};
 use crate::primitives::Dialect;
 
 /// What a value looks like. Only used to compare rows: values stay text.
@@ -16,22 +16,17 @@ enum Kind {
 /// Without clear evidence, the first row is a header.
 pub fn has_header(lines: &[&str], dialect: &Dialect, null_values: &[String]) -> bool {
     // How words look only counts when the kinds of values do not decide.
-    let (strong, weak) = votes(lines, dialect, null_values);
+    let (strong, weak) = votes(&split_rows(lines, dialect), null_values);
     if strong != 0 { strong > 0 } else { weak >= 0 }
 }
 
 /// Compares the first row with the rows below it, column by column.
 /// Gives the clear evidence and the small hints. Above zero means header,
 /// below zero means data.
-pub fn votes(lines: &[&str], dialect: &Dialect, null_values: &[String]) -> (i32, i32) {
-    let rows: Vec<Vec<String>> = lines
+pub fn votes(rows: &[SampleRow], null_values: &[String]) -> (i32, i32) {
+    let rows: Vec<Vec<String>> = rows
         .iter()
-        .map(|line| {
-            let mut spliter = Spliter::new(dialect);
-            spliter.feed(line);
-            let values = spliter.finish();
-            values.iter().map(|v| v.trim().to_string()).collect()
-        })
+        .map(|row| row.values.iter().map(|v| v.trim().to_string()).collect())
         .filter(|row: &Vec<String>| row.iter().any(|value| !value.is_empty()))
         .collect();
 

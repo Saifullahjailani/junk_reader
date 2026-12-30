@@ -1,5 +1,5 @@
 use super::header_check::votes;
-use super::spliter::Spliter;
+use super::sample::{SampleRow, split_rows};
 use crate::primitives::Dialect;
 
 /// Excel can write the delimiter on the first line, like `sep=;`.
@@ -13,31 +13,29 @@ pub fn named_delimiter(line: &str) -> Option<&str> {
 /// Counts the title and comment lines above the table.
 /// When it is not clear, nothing is skipped.
 pub fn find(lines: &[&str], dialect: &Dialect, null_values: &[String]) -> usize {
-    let mut rows = Vec::new();
-    let mut open_quotes = Vec::new();
-    for line in lines {
-        let mut spliter = Spliter::new(dialect);
-        spliter.feed(line);
-        open_quotes.push(spliter.in_quotes());
-        rows.push(spliter.finish());
-    }
-
-    let is_comment = |index: usize| lines[index].trim_start().starts_with('#');
-    let has_clear_header = |start: usize| votes(&lines[start..], dialect, null_values).0 > 0;
+    let rows = split_rows(lines, dialect);
+    let is_comment = |row: usize| lines[rows[row].line].trim_start().starts_with('#');
+    let has_clear_header = |start: usize| votes(&rows[start..], null_values).0 > 0;
 
     let mut start = match first_full_row(&rows) {
         Some(start) => start,
-        None => comments_above_one_column(lines),
+        None => {
+            let above = comments_above_one_column(lines);
+            rows.iter().take_while(|row| row.line < above).count()
+        }
     };
 
     // In "ali, omar" the comma can be normal text under a header like "name".
-    if start > 0 && is_text(&lines[start..], &dialect.delimiter) && !has_clear_header(start) {
+    if start > 0
+        && is_text(&lines[rows[start].line..], &dialect.delimiter)
+        && !has_clear_header(start)
+    {
         return 0;
     }
 
     // The line above can be a real row or header with a value too few or too many.
     while start > 0 && !is_comment(start - 1) {
-        let above = &rows[start - 1];
+        let above = &rows[start - 1].values;
         let is_row = filled(above) > 0 && (above.len() > 1 || is_number(&above[0]));
         if !is_row || has_clear_header(start) {
             break;
@@ -52,16 +50,17 @@ pub fn find(lines: &[&str], dialect: &Dialect, null_values: &[String]) -> usize 
 
     start = skip_padded_titles(&rows, start);
 
-    // A quoted value can continue on the next line, so it is not a title.
-    if open_quotes[..start].contains(&true) {
+    // A line with an open quote is probably not a title.
+    if rows[..start].iter().any(|row| !row.closed) {
         return 0;
     }
-    start
+    rows[..start].iter().map(|row| row.lines).sum()
 }
 
 /// Finds the first row that has as many values as most rows in the table.
-fn first_full_row(rows: &[Vec<String>]) -> Option<usize> {
-    let used: Vec<&Vec<String>> = rows.iter().filter(|row| filled(row) > 0).collect();
+fn first_full_row(rows: &[SampleRow]) -> Option<usize> {
+    let rows: Vec<&Vec<String>> = rows.iter().map(|row| &row.values).collect();
+    let used: Vec<&&Vec<String>> = rows.iter().filter(|row| filled(row) > 0).collect();
     let count = |width: usize| used.iter().filter(|row| row.len() == width).count();
 
     let width = used
@@ -73,7 +72,7 @@ fn first_full_row(rows: &[Vec<String>]) -> Option<usize> {
         .iter()
         .position(|row| row.len() == width && filled(row) > 0)?;
 
-    let below: Vec<&Vec<String>> = rows[start..].iter().filter(|r| filled(r) > 0).collect();
+    let below: Vec<&&Vec<String>> = rows[start..].iter().filter(|r| filled(r) > 0).collect();
     let same = below.iter().filter(|row| row.len() == width).count();
     let is_table = same >= 2 && same * 4 >= below.len() * 3;
     // Rows like "1," only have a delimiter too many.
@@ -96,11 +95,12 @@ fn comments_above_one_column(lines: &[&str]) -> usize {
 }
 
 /// Spreadsheets fill title lines with delimiters: `Sales report,,,`
-fn skip_padded_titles(rows: &[Vec<String>], start: usize) -> usize {
+fn skip_padded_titles(rows: &[SampleRow], start: usize) -> usize {
+    let rows: Vec<&Vec<String>> = rows.iter().map(|row| &row.values).collect();
     let Some(first) = rows.get(start) else {
         return start;
     };
-    let is_title = |row: &&Vec<String>| match filled(row) {
+    let is_title = |row: &&&Vec<String>| match filled(row) {
         0 => true,
         1 => row.len() >= 3 && !row.iter().any(|value| is_number(value)),
         _ => false,
@@ -117,7 +117,7 @@ fn skip_padded_titles(rows: &[Vec<String>], start: usize) -> usize {
 }
 
 /// True when a space follows every delimiter, like in a sentence.
-fn is_text(lines: &[&str], delimiter: &str) -> bool {
+pub fn is_text(lines: &[&str], delimiter: &str) -> bool {
     !delimiter.is_empty()
         && lines.iter().any(|line| line.contains(delimiter))
         && lines

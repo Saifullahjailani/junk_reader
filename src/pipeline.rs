@@ -1,6 +1,7 @@
 use crate::checker::Checker;
 use crate::cleaner::Cleaner;
-use crate::primitives::{CleanRow, Column, DataType, IssueType, Report, Source, Table};
+use crate::header::clean_headers;
+use crate::primitives::{CleanRow, Column, DataType, IssueType, Pointer, Report, Source, Table};
 use crate::reader::{self, Parser, ReadError};
 
 pub struct RowStream {
@@ -8,22 +9,53 @@ pub struct RowStream {
     checker: Checker,
     cleaner: Cleaner,
     pub report: Report,
+    names: Vec<String>,
 }
 
 impl RowStream {
     pub fn open(source: &Source) -> Result<Self, ReadError> {
         let parser = reader::open(source)?;
+        let mut report = Report::new(source.table.clone());
 
+        for issue in parser.header_issues() {
+            report.add_issue(issue.clone());
+        }
+
+        let ptr = Pointer::new(source.table.clone(), 1);
+        let (names, issues) = clean_headers(parser.headers(), &ptr);
+        for issue in issues {
+            report.add_issue(issue);
+        }
         Ok(Self {
             checker: Checker::new(parser.headers()),
             cleaner: Cleaner::new(&source.options.null_values),
-            report: Report::new(source.table.clone()),
+            report,
+            names,
             parser,
         })
     }
 
     pub fn columns(&self) -> Vec<Column> {
-        columns(self.parser.headers(), self.checker.width())
+        let headers = self.parser.headers();
+        let mut columns = Vec::new();
+
+        for index in 0..self.checker.width() {
+            let name = match self.names.get(index) {
+                Some(name) => name.clone(),
+                None => format!("column_{}", index + 1), // no header in the file
+            };
+
+            columns.push(Column {
+                name,
+                original_name: headers.get(index).cloned().unwrap_or_default(),
+                data_type: DataType::TEXT,
+                remote_types: Vec::new(),
+                nullable: true,
+                primary_key: false,
+            });
+        }
+
+        columns
     }
 }
 
@@ -75,29 +107,6 @@ pub fn read(source: &Source) -> Result<(Table, Report), ReadError> {
     Ok((table, stream.report))
 }
 
-fn columns(headers: &[String], width: usize) -> Vec<Column> {
-    let mut columns = Vec::new();
-
-    for index in 0..width {
-        let original_name = headers.get(index).cloned().unwrap_or_default();
-        let name = match original_name.trim() {
-            "" => format!("column_{}", index + 1),
-            name => name.to_string(),
-        };
-
-        columns.push(Column {
-            name,
-            original_name,
-            data_type: DataType::TEXT,
-            remote_types: Vec::new(),
-            nullable: true,
-            primary_key: false,
-        });
-    }
-
-    columns
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,7 +146,7 @@ mod tests {
         assert_eq!(report.rows_clean, 2);
         assert_eq!(report.rows_fixed, 2);
         assert_eq!(report.rows_skipped, 1);
-        assert_eq!(report.issues.len(), 4);
+        assert_eq!(report.issues.len(), 5);
     }
 
     #[test]

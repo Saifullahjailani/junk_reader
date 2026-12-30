@@ -15,6 +15,7 @@ pub struct CsvParser {
     table: String,
     dialect: Dialect,
     headers: Vec<String>,
+    header_issues: Vec<Issue>,
     lines: Lines<BufReader<File>>,
     pending: VecDeque<String>, // lines to read again
     line: usize,
@@ -26,6 +27,7 @@ impl CsvParser {
             table: source.table.clone(),
             dialect: source.options.dialect.clone().unwrap_or_default(),
             headers: Vec::new(),
+            header_issues: Vec::new(),
             lines: BufReader::new(File::open(&source.path)?).lines(),
             pending: VecDeque::new(),
             line: 0,
@@ -34,7 +36,9 @@ impl CsvParser {
         if parser.dialect.has_header
             && let Some(first) = parser.next()
         {
-            parser.headers = first?.values;
+            let first_line = first?;
+            parser.headers = first_line.values;
+            parser.header_issues = first_line.issues;
         }
 
         Ok(parser)
@@ -52,6 +56,10 @@ impl CsvParser {
 impl Parser for CsvParser {
     fn headers(&self) -> &[String] {
         &self.headers
+    }
+
+    fn header_issues(&self) -> &[Issue] {
+        &self.header_issues
     }
 }
 

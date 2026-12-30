@@ -1,10 +1,10 @@
 pub mod checker;
 pub mod cleaner;
+pub mod header;
 pub mod pipeline;
 pub mod primitives;
 pub mod python;
 pub mod reader;
-
 use pyo3::prelude::*;
 
 /// A Python module implemented in Rust. The name of this module must match

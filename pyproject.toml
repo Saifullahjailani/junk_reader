@@ -9,9 +9,6 @@ authors = [
 requires-python = ">=3.12"
 dependencies = []
 
-[project.scripts]
-junk-reader = "junk_reader:main"
-
 [tool.maturin]
 module-name = "junk_reader._core"
 python-packages = ["junk_reader"]

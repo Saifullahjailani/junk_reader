@@ -11,4 +11,5 @@ pub struct ReadOptions {
     pub null_values: Vec<String>,
     pub skip_rows: Option<usize>,
     pub max_rows: Option<usize>,
+    pub comment: Option<String>, // skip lines that start with this
 }

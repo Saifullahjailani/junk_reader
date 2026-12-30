@@ -27,6 +27,7 @@ fn make_source(
     skip_rows: Option<usize>,
     max_rows: Option<usize>,
     quote: Option<char>,
+    comment: Option<String>,
 ) -> Source {
     Source {
         table: path
@@ -43,6 +44,7 @@ fn make_source(
             skip_rows,
             max_rows,
             quote,
+            comment,
             ..Default::default()
         },
     }
@@ -93,7 +95,7 @@ fn extra_dicts(py: Python<'_>, extras: Vec<Extra>) -> PyResult<Vec<Bound<'_, PyD
 
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (path, delimiter=None, has_header=None, null_values=Vec::new(), encoding=None, skip_rows=None, max_rows=None, quote=None))]
+#[pyo3(signature = (path, delimiter=None, has_header=None, null_values=Vec::new(), encoding=None, skip_rows=None, max_rows=None, quote=None, comment=None))]
 pub fn read(
     py: Python<'_>,
     path: PathBuf,
@@ -104,6 +106,7 @@ pub fn read(
     skip_rows: Option<usize>,
     max_rows: Option<usize>,
     quote: Option<char>,
+    comment: Option<String>,
 ) -> PyResult<Bound<'_, PyDict>> {
     let source = make_source(
         path,
@@ -114,6 +117,7 @@ pub fn read(
         skip_rows,
         max_rows,
         quote,
+        comment,
     );
     let (table, report) = py.detach(|| pipeline::read(&source))?;
 
@@ -156,7 +160,7 @@ pub struct RowReader {
 impl RowReader {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (path, delimiter=None, has_header=None, null_values=Vec::new(), batch_size=10_000, encoding=None, skip_rows=None, max_rows=None, quote=None))]
+    #[pyo3(signature = (path, delimiter=None, has_header=None, null_values=Vec::new(), batch_size=10_000, encoding=None, skip_rows=None, max_rows=None, quote=None, comment=None))]
     fn new(
         path: PathBuf,
         delimiter: Option<String>,
@@ -167,6 +171,7 @@ impl RowReader {
         skip_rows: Option<usize>,
         max_rows: Option<usize>,
         quote: Option<char>,
+        comment: Option<String>,
     ) -> PyResult<Self> {
         if batch_size == 0 {
             return Err(PyValueError::new_err("batch_size must be at least 1"));
@@ -181,6 +186,7 @@ impl RowReader {
             skip_rows,
             max_rows,
             quote,
+            comment,
         );
 
         Ok(Self {

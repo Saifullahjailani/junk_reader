@@ -15,6 +15,7 @@ pub struct CsvParser {
     dialect: Dialect,
     headers: Vec<String>,
     header_line: usize,
+    comment: Option<String>,
     header_issues: Vec<Issue>,
     text: TextReader,
 }
@@ -23,7 +24,10 @@ impl CsvParser {
     pub fn open(source: &Source) -> Result<Self, ReadError> {
         let options = &source.options;
         if options.delimiter.as_deref() == Some("") {
-            return Err(ReadError::EmptyDelimiter);
+            return Err(ReadError::EmptyOption("delimiter"));
+        }
+        if options.comment.as_deref() == Some("") {
+            return Err(ReadError::EmptyOption("comment"));
         }
 
         let mut text = TextReader::open(&source.path, options.encoding.as_deref())?;
@@ -72,6 +76,7 @@ impl CsvParser {
             dialect,
             headers: Vec::new(),
             header_line: 1,
+            comment: options.comment.clone(),
             header_issues: Vec::new(),
             text,
         };
@@ -108,6 +113,9 @@ impl CsvParser {
             let record = record?;
             parser.header_issues.extend(record.issues);
 
+            if record.values.is_empty() {
+                continue; // a comment
+            }
             if record.values.iter().all(|value| value.trim().is_empty()) {
                 let issue = Issue::new(IssueType::BLANK, record.ptr, "skipped", record.raw);
                 parser.header_issues.push(issue);
@@ -168,6 +176,23 @@ impl Iterator for CsvParser {
         };
         let ptr = Pointer::new(self.table.clone(), self.text.line());
         let mut issues: Vec<Issue> = self.encoding_issue(&first).into_iter().collect();
+
+        if let Some(comment) = &self.comment
+            && first.text.trim_start().starts_with(comment)
+        {
+            issues.push(Issue::new(
+                IssueType::SKIPPED,
+                ptr.clone(),
+                "skipped comment",
+                first.text.clone(),
+            ));
+            return Some(Ok(Record {
+                ptr,
+                values: Vec::new(),
+                raw: first.text,
+                issues,
+            }));
+        }
 
         let mut spliter = Spliter::new(&self.dialect);
         spliter.feed(&first.text);

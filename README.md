@@ -95,6 +95,7 @@ Both `read` and `RowReader` accept these. Settings that you leave as `None` are 
 | `encoding` | `None` | such as `"utf-8"`, `"utf-16le"` or `"shift_jis"` |
 | `null_values` | `[]` | texts that mean "missing", such as `["NULL", "N/A"]`. `NULL` does not match `null`. |
 | `skip_rows` | `None` | how many lines to ignore at the top of the file. By default, title and comment lines above the table are found and skipped. Use `0` to keep them. |
+| `comment` | `None` | skip every line that starts with this text, such as `"#"`. By default, only comments above the table are skipped. |
 | `max_rows` | `None` | the most rows to return |
 | `batch_size` | `10_000` | rows in each batch (`RowReader` only) |
 
@@ -111,7 +112,7 @@ result["rows"]
 | `BLANK` | the row has no values | skips it |
 | `SHORT` | the row has too few values | fills the rest with `None` |
 | `LONG` | the row has too many values | moves them to `extra` |
-| `SKIPPED` | a title, a comment or `sep=;` stands above the table | skips the line |
+| `SKIPPED` | a title, a comment or `sep=;` stands above the table, or a line starts with the `comment` option | skips the line |
 | `HEADER` | a column name is blank or repeated, or the whole header appears again in the file | gives the column a new name, or skips the repeated header |
 | `QUOTES` | a quote was never closed, or there is text after a closing quote | keeps the quote or the text |
 | `HIDDEN` | a value or column name has characters that nobody can see, such as a zero-width space | removes them, and turns special spaces into normal ones |

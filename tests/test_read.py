@@ -581,3 +581,51 @@ def test_comments_do_not_hide_the_table(tmp_path):
 
     assert result["settings"]["delimiter"] == "\t"
     assert result["columns"] == ["id", "name"]
+
+
+def test_comment_lines_are_skipped(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text('id,note\n1,a\n# old, rows\n  # b\n2,"two\n# lines"\n"#3",c\n')
+
+    result = junk_reader.read(path, comment="#")
+
+    assert result["columns"] == ["id", "note"]
+    assert result["rows"] == [["1", "a"], ["2", "two\n# lines"], ["#3", "c"]]
+    assert [(i["type"], i["line"], i["before"]) for i in result["issues"]] == [
+        ("SKIPPED", 3, "# old, rows"),
+        ("SKIPPED", 4, "  # b"),
+    ]
+
+
+def test_comments_are_rows_by_default(tmp_path):
+    path = tmp_path / "orders.csv"
+    path.write_text("order,name\n#1001,ali\n#1002,sara\n")
+
+    result = junk_reader.read(path)
+
+    assert result["rows"] == [["#1001", "ali"], ["#1002", "sara"]]
+    assert result["issues"] == []
+
+
+@pytest.mark.parametrize("skip_rows", [None, 0])
+@pytest.mark.parametrize("comment", ["//", "--"])
+def test_other_comments_above_the_header(tmp_path, comment, skip_rows):
+    path = tmp_path / "users.csv"
+    path.write_text(f"{comment} by ali, May\nid,name\n{comment} x\n1,ali\n2,sara\n")
+
+    result = junk_reader.read(path, comment=comment, skip_rows=skip_rows, max_rows=1)
+
+    assert result["columns"] == ["id", "name"]
+    assert result["rows"] == [["1", "ali"]]
+    assert [(i["type"], i["line"]) for i in result["issues"]] == [
+        ("SKIPPED", 1),
+        ("SKIPPED", 3),
+    ]
+
+
+def test_comment_cannot_be_empty(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text("id\n1\n")
+
+    with pytest.raises(ValueError, match="comment cannot be empty"):
+        junk_reader.read(path, comment="")

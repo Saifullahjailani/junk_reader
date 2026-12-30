@@ -9,7 +9,7 @@ const DELIMITERS: [&str; 5] = [",", ";", "\t", "|", "||"];
 
 /// Guesses every setting that the user did not choose.
 pub fn detect(lines: &[&str], options: &ReadOptions) -> Dialect {
-    let lines = &without_comments(lines);
+    let lines = &without_comments(lines, options.comment.as_deref());
     let mut dialect = Dialect::default();
 
     dialect.quote = Some(options.quote.unwrap_or_else(|| detect_quote(lines)));
@@ -26,7 +26,13 @@ pub fn detect(lines: &[&str], options: &ReadOptions) -> Dialect {
 
 /// Lines like "# note" say nothing about the table. The first line stays,
 /// because it can be a header like "#id,name".
-fn without_comments<'a>(lines: &[&'a str]) -> Vec<&'a str> {
+fn without_comments<'a>(lines: &[&'a str], comment: Option<&str>) -> Vec<&'a str> {
+    // The user said how comments start, so there is nothing to guess.
+    if let Some(comment) = comment {
+        let is_comment = |line: &str| line.trim_start().starts_with(comment);
+        return lines.iter().copied().filter(|l| !is_comment(l)).collect();
+    }
+
     let first = lines.iter().position(|line| !line.trim().is_empty());
     let kept: Vec<&str> = lines
         .iter()

@@ -37,6 +37,10 @@ impl Checker {
             mut issues,
         } = record;
 
+        if values.is_empty() {
+            return (None, issues); // a comment
+        }
+
         if values.iter().all(|value| value.trim().is_empty()) {
             issues.push(Issue::new(IssueType::BLANK, ptr, "skipped", raw));
             return (None, issues);
@@ -97,6 +101,13 @@ mod tests {
         let (row, issues) = checker().check(record(2, &["1", "ali"]));
         assert_eq!(row.unwrap().values.len(), 2);
         assert!(issues.is_empty());
+    }
+
+    #[test]
+    fn row_without_values_is_skipped() {
+        let (row, issues) = checker().check(record(2, &[]));
+        assert!(row.is_none());
+        assert!(issues.is_empty()); // the parser reports it
     }
 
     #[test]

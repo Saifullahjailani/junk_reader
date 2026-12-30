@@ -1,6 +1,7 @@
 mod csv;
 mod error;
 mod file_kind;
+mod jsonl;
 mod text;
 mod traits;
 

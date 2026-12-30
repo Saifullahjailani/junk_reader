@@ -8,6 +8,7 @@ pub enum ReadError {
     Io(io::Error),
     Unsupported(String),
     UnknownEncoding(String),
+    EmptyDelimiter,
 }
 
 impl fmt::Display for ReadError {
@@ -16,6 +17,7 @@ impl fmt::Display for ReadError {
             Self::Io(error) => write!(f, "cannot read file error: {error}"),
             Self::Unsupported(ext) => write!(f, "unsupported extension: {ext}"),
             Self::UnknownEncoding(name) => write!(f, "unknown encoding: {name}"),
+            Self::EmptyDelimiter => write!(f, "delimiter cannot be empty"),
         }
     }
 }
@@ -24,7 +26,7 @@ impl std::error::Error for ReadError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
-            Self::Unsupported(_) | Self::UnknownEncoding(_) => None,
+            Self::Unsupported(_) | Self::UnknownEncoding(_) | Self::EmptyDelimiter => None,
         }
     }
 }

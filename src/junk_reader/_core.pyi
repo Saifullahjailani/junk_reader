@@ -10,7 +10,7 @@ class RowReader:
         null_values: list[str] = ...,
         batch_size: int = 10_000,
         encoding: str | None = None,
-        skip_rows: int = 0,
+        skip_rows: int | None = None,
         max_rows: int | None = None,
     ) -> None: ...
     @property
@@ -31,6 +31,6 @@ def read(
     has_header: bool | None = None,
     null_values: list[str] = ...,
     encoding: str | None = None,
-    skip_rows: int = 0,
+    skip_rows: int | None = None,
     max_rows: int | None = None,
 ) -> dict[str, Any]: ...

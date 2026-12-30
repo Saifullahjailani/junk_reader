@@ -39,8 +39,11 @@ impl TextReader {
             None => None,
         };
 
-        let mut file = BufReader::with_capacity(SAMPLE_BYTES, File::open(path)?);
-        let sample = file.fill_buf()?;
+        let with_path =
+            |error: io::Error| io::Error::new(error.kind(), format!("{error}: {}", path.display()));
+        let file = File::open(path).map_err(with_path)?;
+        let mut file = BufReader::with_capacity(SAMPLE_BYTES, file);
+        let sample = file.fill_buf().map_err(with_path)?;
 
         // Some files start with invisible bytes that name their encoding.
         let marker = Encoding::for_bom(sample);

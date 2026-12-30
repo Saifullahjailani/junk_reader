@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use super::detector::{self, SAMPLE_LINES};
 use super::spliter::Spliter;
-use crate::primitives::{Dialect, Issue, IssueType, Pointer, Record, Source};
+use super::table_start;
+use crate::primitives::{Dialect, Issue, IssueType, Pointer, ReadOptions, Record, Source};
 use crate::reader::text::{Line, TextReader};
 use crate::reader::{Parser, ReadError};
 
@@ -21,13 +22,49 @@ pub struct CsvParser {
 impl CsvParser {
     pub fn open(source: &Source) -> Result<Self, ReadError> {
         let options = &source.options;
-        let mut text = TextReader::open(&source.path, options.encoding.as_deref())?;
-        for _ in 0..options.skip_rows {
-            match text.next_line() {
-                Some(line) => line?,
-                None => break,
-            };
+        if options.delimiter.as_deref() == Some("") {
+            return Err(ReadError::EmptyDelimiter);
         }
+
+        let mut text = TextReader::open(&source.path, options.encoding.as_deref())?;
+        let mut delimiter = options.delimiter.clone();
+        let mut skipped = Vec::new();
+
+        match options.skip_rows {
+            Some(count) => {
+                for _ in 0..count {
+                    match text.next_line() {
+                        Some(line) => line?,
+                        None => break,
+                    };
+                }
+            }
+            None => {
+                if let Some(first) = text.peek(1)?.first()
+                    && let Some(named) = table_start::named_delimiter(first)
+                {
+                    delimiter.get_or_insert(named.to_string());
+                    skipped.extend(text.next_line().transpose()?.map(|line| (1, line)));
+                }
+
+                let options = ReadOptions {
+                    delimiter: delimiter.clone(),
+                    ..options.clone()
+                };
+                let sample = text.peek(SAMPLE_LINES)?;
+                let dialect = detector::detect(&sample, &options);
+                let above = table_start::find(&sample, &dialect, &options.null_values);
+                for _ in 0..above {
+                    let line = text.next_line().transpose()?;
+                    skipped.extend(line.map(|line| (text.line(), line)));
+                }
+            }
+        }
+
+        let options = &ReadOptions {
+            delimiter,
+            ..options.clone()
+        };
         let dialect = detector::detect(&text.peek(SAMPLE_LINES)?, options);
 
         let mut parser = Self {
@@ -45,6 +82,21 @@ impl CsvParser {
                 Pointer::new(parser.table.clone(), 1),
                 format!("guessed {} for the whole file", parser.text.encoding()),
                 "",
+            ));
+        }
+
+        for (number, line) in skipped {
+            let values = line.text.replace(&parser.dialect.delimiter, "");
+            let issue_type = if values.trim().is_empty() {
+                IssueType::BLANK
+            } else {
+                IssueType::SKIPPED
+            };
+            parser.header_issues.push(Issue::new(
+                issue_type,
+                Pointer::new(parser.table.clone(), number),
+                "skipped above the table",
+                line.text,
             ));
         }
 

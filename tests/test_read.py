@@ -375,3 +375,61 @@ def test_repeated_header_is_skipped(tmp_path):
 
     assert result["rows"] == [["1", "ali"], ["2", "sara"]]
     assert [(i["type"], i["line"]) for i in result["issues"]] == [("HEADER", 3)]
+
+
+@pytest.mark.parametrize(
+    "above",
+    [
+        "Sales report\n",
+        "Sales report\nMay 2026\n\n",
+        "Sales, May, 2026\n\n",
+        "Sales report;;\n;;\n",
+        "# made by ali\n# May\n",
+        "sep=;\n",
+        "sep=;\nSales report\n",
+    ],
+)
+def test_lines_above_the_table_are_skipped(tmp_path, above):
+    path = tmp_path / "sales.csv"
+    path.write_text(above + "id;name;city\n1;ali;Kabul\n2;sara;Herat\n")
+
+    result = junk_reader.read(path)
+
+    assert result["settings"]["delimiter"] == ";"
+    assert result["columns"] == ["id", "name", "city"]
+    assert result["rows"] == [["1", "ali", "Kabul"], ["2", "sara", "Herat"]]
+
+    # Every skipped line is reported, with its line number.
+    lines = above.splitlines()
+    assert [i["line"] for i in result["issues"]] == list(range(1, len(lines) + 1))
+    assert [i["before"] for i in result["issues"]] == lines
+    assert {i["type"] for i in result["issues"]} <= {"SKIPPED", "BLANK"}
+
+
+def test_skip_rows_zero_keeps_every_line(tmp_path):
+    path = tmp_path / "sales.csv"
+    path.write_text("Sales report\nid,name\n1,ali\n")
+
+    result = junk_reader.read(path, skip_rows=0)
+
+    assert result["columns"] == ["Sales report"]
+    assert len(result["rows"]) == 2
+
+
+def test_errors_say_what_is_wrong(tmp_path):
+    with pytest.raises(FileNotFoundError, match="missing.csv"):
+        junk_reader.read(tmp_path / "missing.csv")
+
+    path = tmp_path / "users.csv"
+    path.write_text("id,name\n1,ali\n")
+    with pytest.raises(ValueError, match="delimiter cannot be empty"):
+        junk_reader.read(path, delimiter="")
+
+
+def test_spaces_in_null_values_are_ignored(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text("id,name\n1,NULL\n2, NULL \n3,null\n")
+
+    result = junk_reader.read(path, null_values=["NULL "])
+
+    assert result["rows"] == [["1", None], ["2", None], ["3", "null"]]

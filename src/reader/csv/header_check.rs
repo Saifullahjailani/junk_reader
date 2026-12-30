@@ -13,9 +13,17 @@ enum Kind {
     Text,
 }
 
-/// Compares the first row with the rows below it, column by column.
 /// Without clear evidence, the first row is a header.
 pub fn has_header(lines: &[&str], dialect: &Dialect, null_values: &[String]) -> bool {
+    // How words look only counts when the kinds of values do not decide.
+    let (strong, weak) = votes(lines, dialect, null_values);
+    if strong != 0 { strong > 0 } else { weak >= 0 }
+}
+
+/// Compares the first row with the rows below it, column by column.
+/// Gives the clear evidence and the small hints. Above zero means header,
+/// below zero means data.
+pub fn votes(lines: &[&str], dialect: &Dialect, null_values: &[String]) -> (i32, i32) {
     let rows: Vec<Vec<String>> = lines
         .iter()
         .map(|line| {
@@ -28,11 +36,11 @@ pub fn has_header(lines: &[&str], dialect: &Dialect, null_values: &[String]) -> 
         .collect();
 
     let Some((first, rest)) = rows.split_first() else {
-        return true;
+        return (0, 0);
     };
-    let is_missing = |text: &str| text.is_empty() || null_values.iter().any(|null| null == text);
+    let is_missing =
+        |text: &str| text.is_empty() || null_values.iter().any(|null| null.trim() == text);
 
-    // Above zero means header, below zero means data.
     let mut strong = 0;
     let mut weak = 0;
 
@@ -55,8 +63,7 @@ pub fn has_header(lines: &[&str], dialect: &Dialect, null_values: &[String]) -> 
         }
     }
 
-    // How words look only counts when the kinds of values do not decide.
-    if strong != 0 { strong > 0 } else { weak >= 0 }
+    (strong, weak)
 }
 
 /// Clear evidence: 1 for a header, -1 for data, 0 when unsure.

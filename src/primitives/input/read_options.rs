@@ -9,6 +9,6 @@ pub struct ReadOptions {
     pub has_header: Option<bool>,
     pub fields: Option<Vec<Field>>,
     pub null_values: Vec<String>,
-    pub skip_rows: usize,
+    pub skip_rows: Option<usize>,
     pub max_rows: Option<usize>,
 }

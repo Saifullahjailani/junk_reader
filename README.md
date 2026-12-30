@@ -3,6 +3,7 @@
 Reads messy CSV files in Python, cleans the rows, and tells you what was wrong. It is written in Rust and can read very large files in batches.
 
 - Detects the encoding, delimiter, quote character and header.
+- Finds the table below title lines and comments.
 - Keeps going when a file has short rows, long rows, unclosed quotes or badly encoded text.
 - Reports each problem it finds, with the line number and the original text.
 
@@ -91,8 +92,8 @@ Both `read` and `RowReader` accept these. Settings that you leave as `None` are 
 | `delimiter` | `None` | the text between values, such as `";"` or `"\|\|"` |
 | `has_header` | `None` | whether the first row holds the column names |
 | `encoding` | `None` | such as `"utf-8"`, `"utf-16le"` or `"shift_jis"` |
-| `null_values` | `[]` | texts that mean "missing", such as `["NULL", "N/A"]` |
-| `skip_rows` | `0` | how many lines to ignore at the top of the file |
+| `null_values` | `[]` | texts that mean "missing", such as `["NULL", "N/A"]`. `NULL` does not match `null`. |
+| `skip_rows` | `None` | how many lines to ignore at the top of the file. By default, title and comment lines above the table are found and skipped. Use `0` to keep them. |
 | `max_rows` | `None` | the most rows to return |
 | `batch_size` | `10_000` | rows in each batch (`RowReader` only) |
 
@@ -110,6 +111,7 @@ result["rows"]
 | `SHORT` | the row has too few values | fills the rest with `None` |
 | `LONG` | the row has too many values | moves them to `extra` |
 | `REPEATED` | the same row appeared before | keeps it |
+| `SKIPPED` | a title, a comment or `sep=;` stands above the table | skips the line |
 | `HEADER` | a column name is blank or repeated, or the whole header appears again in the file | gives the column a new name, or skips the repeated header |
 | `QUOTES` | a quote was never closed, or there is text after a closing quote | keeps the quote or the text |
 | `ENCODING` | some text is not in the expected encoding | reads it as Windows-1252, or replaces the unreadable characters if you chose the encoding |

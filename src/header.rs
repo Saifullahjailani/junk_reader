@@ -1,7 +1,12 @@
+use std::collections::{HashMap, HashSet};
+
 use crate::primitives::{Issue, IssueType, Pointer};
 
 pub fn clean_headers(headers: &[String], ptr: &Pointer) -> (Vec<String>, Vec<Issue>) {
     let originals: Vec<&str> = headers.iter().map(|f| f.trim()).collect();
+    let taken: HashSet<&str> = originals.iter().copied().collect();
+    let mut used: HashSet<String> = HashSet::new();
+    let mut next_number: HashMap<String, usize> = HashMap::new();
     let mut names: Vec<String> = Vec::new();
     let mut issues: Vec<Issue> = Vec::new();
 
@@ -9,7 +14,7 @@ pub fn clean_headers(headers: &[String], ptr: &Pointer) -> (Vec<String>, Vec<Iss
         let original = original.to_string();
 
         // A good name
-        if !original.is_empty() && !names.contains(&original) {
+        if !original.is_empty() && used.insert(original.clone()) {
             names.push(original);
             continue;
         }
@@ -21,11 +26,13 @@ pub fn clean_headers(headers: &[String], ptr: &Pointer) -> (Vec<String>, Vec<Iss
         };
 
         let mut name = base.clone();
-        let mut number = 2;
-        while names.contains(&name) || originals.contains(&name.as_str()) {
-            name = format!("{base}_{}", number);
-            number += 1;
+        // Continue from the last number, so many repeated names stay fast.
+        let number = next_number.entry(base.clone()).or_insert(2);
+        while used.contains(&name) || taken.contains(name.as_str()) {
+            name = format!("{base}_{number}");
+            *number += 1;
         }
+        used.insert(name.clone());
         issues.push(Issue::new(
             IssueType::HEADER,
             ptr.clone(),
@@ -59,6 +66,12 @@ mod tests {
         assert_eq!(names, ["email", "email_2", "email_3"]);
         assert_eq!(issues.len(), 2);
         assert_eq!(issues[0].issue_type, IssueType::HEADER);
+    }
+
+    #[test]
+    fn many_repeated_headers_are_fast() {
+        let (names, _) = clean(&["a"; 20_000]);
+        assert_eq!(names[19_999], "a_20000");
     }
 
     #[test]

@@ -170,7 +170,7 @@ mod tests {
     #[test]
     fn skips_and_limits_rows() {
         let options = ReadOptions {
-            skip_rows: 2,
+            skip_rows: Some(2),
             max_rows: Some(2),
             ..Default::default()
         };

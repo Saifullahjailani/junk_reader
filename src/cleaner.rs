@@ -8,7 +8,11 @@ pub struct Cleaner {
 impl Cleaner {
     pub fn new(null_values: &[String]) -> Self {
         Self {
-            null_values: null_values.to_vec(),
+            // Values are trimmed before they are compared.
+            null_values: null_values
+                .iter()
+                .map(|null| null.trim().to_string())
+                .collect(),
         }
     }
 
@@ -63,6 +67,12 @@ mod tests {
     fn turns_missing_values_into_none() {
         let clean = cleaner().clean(row(&[Some("NULL"), Some(" N/A "), Some(""), None]));
         assert_eq!(clean.values, [None, None, None, None]);
+    }
+
+    #[test]
+    fn spaces_in_null_values_are_ignored() {
+        let cleaner = Cleaner::new(&[" NULL ".to_string()]);
+        assert_eq!(cleaner.clean(row(&[Some("NULL")])).values, [None]);
     }
 
     #[test]

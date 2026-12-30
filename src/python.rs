@@ -23,7 +23,7 @@ fn make_source(
     has_header: Option<bool>,
     null_values: Vec<String>,
     encoding: Option<String>,
-    skip_rows: usize,
+    skip_rows: Option<usize>,
     max_rows: Option<usize>,
 ) -> Source {
     Source {
@@ -90,7 +90,7 @@ fn extra_dicts(py: Python<'_>, extras: Vec<Extra>) -> PyResult<Vec<Bound<'_, PyD
 
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (path, delimiter=None, has_header=None, null_values=Vec::new(), encoding=None, skip_rows=0, max_rows=None))]
+#[pyo3(signature = (path, delimiter=None, has_header=None, null_values=Vec::new(), encoding=None, skip_rows=None, max_rows=None))]
 pub fn read(
     py: Python<'_>,
     path: PathBuf,
@@ -98,7 +98,7 @@ pub fn read(
     has_header: Option<bool>,
     null_values: Vec<String>,
     encoding: Option<String>,
-    skip_rows: usize,
+    skip_rows: Option<usize>,
     max_rows: Option<usize>,
 ) -> PyResult<Bound<'_, PyDict>> {
     let source = make_source(
@@ -151,7 +151,7 @@ pub struct RowReader {
 impl RowReader {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (path, delimiter=None, has_header=None, null_values=Vec::new(), batch_size=10_000, encoding=None, skip_rows=0, max_rows=None))]
+    #[pyo3(signature = (path, delimiter=None, has_header=None, null_values=Vec::new(), batch_size=10_000, encoding=None, skip_rows=None, max_rows=None))]
     fn new(
         path: PathBuf,
         delimiter: Option<String>,
@@ -159,7 +159,7 @@ impl RowReader {
         null_values: Vec<String>,
         batch_size: usize,
         encoding: Option<String>,
-        skip_rows: usize,
+        skip_rows: Option<usize>,
         max_rows: Option<usize>,
     ) -> PyResult<Self> {
         if batch_size == 0 {

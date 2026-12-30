@@ -4,7 +4,7 @@ What is in junk-reader. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-30
 
 junk-reader is written again in Rust. **The Python functions are not the same as in
 0.1.0**, so code for 0.1.0 needs changes. Pin `junk-reader==0.1.0` to keep the old one.

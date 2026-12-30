@@ -1,3 +1,6 @@
+pub mod checker;
+pub mod cleaner;
+pub mod pipeline;
 pub mod primitives;
 pub mod reader;
 

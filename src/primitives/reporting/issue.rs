@@ -1,18 +1,16 @@
-use std::sync::Arc;
-
 use crate::primitives::Pointer;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum IssueType {
     BLANK,
     HEADER,
+    HIDDEN,
     SHORT,
     LONG,
     QUOTES,
     ENCODING,
     UNREADABLE,
     BROKEN,
-    REPEATED,
     SKIPPED,
 }
 
@@ -21,7 +19,7 @@ pub struct Issue {
     pub issue_type: IssueType,
     pub ptr: Pointer,
     pub fix: String,
-    pub before: Arc<str>, // shared when a row has several issues
+    pub before: String,
     pub after: Option<Vec<String>>,
 }
 
@@ -30,7 +28,7 @@ impl Issue {
         issue_type: IssueType,
         ptr: Pointer,
         fix: impl Into<String>,
-        before: impl Into<Arc<str>>,
+        before: impl Into<String>,
     ) -> Self {
         Self {
             issue_type,

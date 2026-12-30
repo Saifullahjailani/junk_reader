@@ -1,7 +1,7 @@
 use crate::checker::Checker;
 use crate::cleaner::Cleaner;
 use crate::header::clean_headers;
-use crate::primitives::{CleanRow, Column, DataType, IssueType, Pointer, Report, Source, Table};
+use crate::primitives::{CleanRow, Column, DataType, Pointer, Report, Source, Table};
 use crate::reader::{self, Parser, ReadError};
 
 pub struct RowStream {
@@ -75,11 +75,14 @@ impl Iterator for RowStream {
                 Ok(record) => record,
                 Err(error) => return Some(Err(error)),
             };
-            let (row, issues) = self.checker.check(record);
+            let (row, mut issues) = self.checker.check(record);
+            let row = row.map(|row| {
+                let (row, hidden) = self.cleaner.clean(row);
+                issues.extend(hidden);
+                row
+            });
 
-            let clean = issues
-                .iter()
-                .all(|issue| issue.issue_type == IssueType::REPEATED);
+            let clean = issues.is_empty();
             for issue in issues {
                 self.report.add_issue(issue);
             }
@@ -92,7 +95,7 @@ impl Iterator for RowStream {
                     } else {
                         self.report.rows_fixed += 1;
                     }
-                    return Some(Ok(self.cleaner.clean(row)));
+                    return Some(Ok(row));
                 }
             }
         }
@@ -152,7 +155,7 @@ mod tests {
         assert_eq!(report.rows_clean, 2);
         assert_eq!(report.rows_fixed, 2);
         assert_eq!(report.rows_skipped, 1);
-        assert_eq!(report.issues.len(), 5);
+        assert_eq!(report.issues.len(), 4);
     }
 
     #[test]

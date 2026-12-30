@@ -480,3 +480,62 @@ def test_other_threads_can_run(tmp_path, read):
     thread.join()
 
     assert ticks > 10
+
+
+def test_chosen_quote(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text("id,name\n1,'ali, omar'\n2,sara\n")
+
+    # One quoted value is not enough to detect a single quote.
+    assert junk_reader.read(path)["settings"]["quote"] == '"'
+
+    result = junk_reader.read(path, quote="'")
+    assert result["settings"]["quote"] == "'"
+    assert result["rows"] == [["1", "ali, omar"], ["2", "sara"]]
+
+    reader = junk_reader.RowReader(path, quote="'")
+    assert list(reader) == [result["rows"]]
+
+
+def test_quote_must_be_one_character(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text("id\n1\n")
+
+    for quote in ["", "''"]:
+        with pytest.raises(ValueError):
+            junk_reader.read(path, quote=quote)
+
+
+def test_hidden_characters_are_removed(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text(
+        "id,na\u200bme\n1,ali\u200b\n2,ali\u00a0omar\n3,می\u200cرود\n4,a\0b\n5, sara \n",
+        encoding="utf-8",
+    )
+
+    result = junk_reader.read(path)
+
+    assert result["columns"] == ["id", "name"]
+    assert result["rows"] == [
+        ["1", "ali"],
+        ["2", "ali omar"],
+        ["3", "می\u200cرود"],
+        ["4", "ab"],
+        ["5", "sara"],
+    ]
+    assert [(i["type"], i["line"]) for i in result["issues"]] == [
+        ("HIDDEN", 1),
+        ("HIDDEN", 2),
+        ("HIDDEN", 3),
+        ("HIDDEN", 5),
+    ]
+
+
+def test_identical_rows_are_all_returned(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text("id,name\n1,ali\n1,ali\n2,sara\n1,ali\n")
+
+    result = junk_reader.read(path)
+
+    assert result["rows"] == [["1", "ali"], ["1", "ali"], ["2", "sara"], ["1", "ali"]]
+    assert result["issues"] == []

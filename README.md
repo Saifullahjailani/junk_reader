@@ -60,7 +60,7 @@ for issue in result["issues"]:
 | `settings` | how the file was read: `encoding`, `delimiter`, `quote` and `has_header` |
 | `issues` | the problems found, with their `type`, `line`, `fix` and `before` (the original text) |
 
-Every value is text or `None`. Spaces around values are removed, and empty values become `None`. junk-reader does not convert numbers or dates.
+Every value is text or `None`. Spaces around values and hidden characters are removed, and empty values become `None`. junk-reader does not convert numbers or dates.
 
 ## Large files
 
@@ -81,7 +81,7 @@ Call `take_issues()` and `take_extra()` after each batch. They return what was f
 
 `RowReader` also has `columns` and `settings`. If the file has no header, `columns` is empty until the first batch has been read.
 
-To find repeated rows, a small fingerprint of every different row stays in memory, so memory use still grows slowly with the size of the file.
+Memory use does not grow with the size of the file. Identical rows are all returned, and are not reported as a problem.
 
 ## Options
 
@@ -90,6 +90,7 @@ Both `read` and `RowReader` accept these. Settings that you leave as `None` are 
 | Option | Default | What it does |
 |---|---|---|
 | `delimiter` | `None` | the text between values, such as `";"` or `"\|\|"` |
+| `quote` | `None` | the character around quoted values, such as `"'"` |
 | `has_header` | `None` | whether the first row holds the column names |
 | `encoding` | `None` | such as `"utf-8"`, `"utf-16le"` or `"shift_jis"` |
 | `null_values` | `[]` | texts that mean "missing", such as `["NULL", "N/A"]`. `NULL` does not match `null`. |
@@ -110,10 +111,10 @@ result["rows"]
 | `BLANK` | the row has no values | skips it |
 | `SHORT` | the row has too few values | fills the rest with `None` |
 | `LONG` | the row has too many values | moves them to `extra` |
-| `REPEATED` | the same row appeared before | keeps it |
 | `SKIPPED` | a title, a comment or `sep=;` stands above the table | skips the line |
 | `HEADER` | a column name is blank or repeated, or the whole header appears again in the file | gives the column a new name, or skips the repeated header |
 | `QUOTES` | a quote was never closed, or there is text after a closing quote | keeps the quote or the text |
+| `HIDDEN` | a value or column name has characters that nobody can see, such as a zero-width space | removes them, and turns special spaces into normal ones |
 | `ENCODING` | some text is not in the expected encoding | reads it as Windows-1252, or replaces the unreadable characters if you chose the encoding |
 
 ## Limits
@@ -138,7 +139,7 @@ The code is in `src`:
 | Path | What it does |
 |---|---|
 | `reader/` | opens files and splits them into records |
-| `checker.rs` | finds blank, short, long and repeated rows |
+| `checker.rs` | finds blank, short and long rows, and repeated headers |
 | `cleaner.rs` | trims values and finds missing ones |
 | `header.rs` | fixes column names |
 | `pipeline.rs` | connects all the steps |

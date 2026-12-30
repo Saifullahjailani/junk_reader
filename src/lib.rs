@@ -1,6 +1,7 @@
 pub mod checker;
 pub mod cleaner;
 pub mod header;
+pub mod hidden;
 pub mod pipeline;
 pub mod primitives;
 pub mod python;

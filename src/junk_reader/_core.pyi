@@ -12,6 +12,7 @@ class RowReader:
         encoding: str | None = None,
         skip_rows: int | None = None,
         max_rows: int | None = None,
+        quote: str | None = None,
     ) -> None: ...
     @property
     def columns(self) -> list[str]: ...
@@ -33,4 +34,5 @@ def read(
     encoding: str | None = None,
     skip_rows: int | None = None,
     max_rows: int | None = None,
+    quote: str | None = None,
 ) -> dict[str, Any]: ...

@@ -1,11 +1,8 @@
-use std::{collections::HashSet, sync::Arc};
-
 use crate::primitives::{Issue, IssueType, Record, Row};
 
 pub struct Checker {
     headers: Vec<String>,
     width: Option<usize>,
-    seen: HashSet<u128>,
 }
 
 impl Checker {
@@ -18,7 +15,6 @@ impl Checker {
         Self {
             headers: headers.to_vec(),
             width,
-            seen: HashSet::new(),
         }
     }
 
@@ -67,26 +63,12 @@ impl Checker {
             row.add_value(None::<String>);
         }
 
-        let mut found_issues = Vec::new();
         if found < width {
             let fix = format!("filled {} missing", width - found);
-            found_issues.push((IssueType::SHORT, fix));
+            issues.push(Issue::new(IssueType::SHORT, ptr, fix, raw));
         } else if found > width {
             let fix = format!("moved {} to extra", found - width);
-            found_issues.push((IssueType::LONG, fix));
-        }
-
-        // Half of the digest is enough to recognise a repeated row.
-        let digest = u128::from_be_bytes(row.digest()[..16].try_into().unwrap());
-        if !self.seen.insert(digest) {
-            found_issues.push((IssueType::REPEATED, "kept".to_string()));
-        }
-
-        if !found_issues.is_empty() {
-            let raw: Arc<str> = raw.into(); // one copy for all issues
-            for (issue_type, fix) in found_issues {
-                issues.push(Issue::new(issue_type, ptr.clone(), fix, raw.clone()));
-            }
+            issues.push(Issue::new(IssueType::LONG, ptr, fix, raw));
         }
         (Some(row), issues)
     }
@@ -146,23 +128,12 @@ mod tests {
     }
 
     #[test]
-    fn issues_share_the_original_text() {
+    fn identical_rows_are_fine() {
         let mut checker = checker();
-        checker.check(record(2, &["1"]));
-        let (_, issues) = checker.check(record(3, &["1"]));
-
-        assert_eq!(issues[0].issue_type, IssueType::SHORT);
-        assert_eq!(issues[1].issue_type, IssueType::REPEATED);
-        assert!(Arc::ptr_eq(&issues[0].before, &issues[1].before));
-        assert!(Arc::ptr_eq(&issues[0].ptr.table, &issues[1].ptr.table));
-    }
-
-    #[test]
-    fn repeated_row_is_reported() {
-        let mut checker = checker();
-        checker.check(record(2, &["1", "ali"]));
-        let (row, issues) = checker.check(record(3, &["1", "ali"]));
-        assert!(row.is_some());
-        assert_eq!(issues[0].issue_type, IssueType::REPEATED);
+        for line in 2..4 {
+            let (row, issues) = checker.check(record(line, &["1", "ali"]));
+            assert!(row.is_some());
+            assert!(issues.is_empty());
+        }
     }
 }

@@ -1,10 +1,14 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
+use crate::hidden::clean_text;
 use crate::primitives::{Issue, IssueType, Pointer};
 
 pub fn clean_headers(headers: &[String], ptr: &Pointer) -> (Vec<String>, Vec<Issue>) {
-    let originals: Vec<&str> = headers.iter().map(|f| f.trim()).collect();
-    let taken: HashSet<&str> = originals.iter().copied().collect();
+    let originals: Vec<Cow<str>> = headers.iter().map(|name| clean_text(name)).collect();
+    let taken: HashSet<&str> = originals.iter().map(|name| name.as_ref()).collect();
     let mut used: HashSet<String> = HashSet::new();
     let mut next_number: HashMap<String, usize> = HashMap::new();
     let mut names: Vec<String> = Vec::new();
@@ -12,6 +16,17 @@ pub fn clean_headers(headers: &[String], ptr: &Pointer) -> (Vec<String>, Vec<Iss
 
     for (index, original) in originals.iter().enumerate() {
         let original = original.to_string();
+        if original != headers[index].trim() {
+            issues.push(Issue::new(
+                IssueType::HIDDEN,
+                ptr.clone(),
+                format!(
+                    "removed hidden characters in the name of column {}",
+                    index + 1
+                ),
+                headers[index].clone(),
+            ));
+        }
 
         // A good name
         if !original.is_empty() && used.insert(original.clone()) {
@@ -66,6 +81,13 @@ mod tests {
         assert_eq!(names, ["email", "email_2", "email_3"]);
         assert_eq!(issues.len(), 2);
         assert_eq!(issues[0].issue_type, IssueType::HEADER);
+    }
+
+    #[test]
+    fn hidden_characters_are_removed() {
+        let (names, issues) = clean(&["\u{FEFF}id", "name"]);
+        assert_eq!(names, ["id", "name"]);
+        assert_eq!(issues[0].issue_type, IssueType::HIDDEN);
     }
 
     #[test]

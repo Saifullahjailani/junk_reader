@@ -322,3 +322,56 @@ def test_header_is_compared_with_the_rows_below(tmp_path):
     result = junk_reader.read(path)
     assert result["columns"] == ["column_1", "column_2"]
     assert len(result["rows"]) == 4
+
+@pytest.mark.parametrize("name", ["users.tsv", "users.txt", "users.TSV"])
+def test_other_text_files(tmp_path, name):
+    path = tmp_path / name
+    path.write_text("id\tname\n1\tali, omar\n2\tsara\n")
+
+    result = junk_reader.read(path)
+
+    assert result["settings"]["delimiter"] == "\t"
+    assert result["columns"] == ["id", "name"]
+    assert result["rows"] == [["1", "ali, omar"], ["2", "sara"]]
+
+
+def test_bad_quote_does_not_swallow_rows(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text('id,name\n1,"ali\n2,sara\n3,"omar"\n4,zoe\n')
+
+    result = junk_reader.read(path)
+
+    assert result["rows"] == [["1", '"ali'], ["2", "sara"], ["3", "omar"], ["4", "zoe"]]
+    assert [(i["type"], i["line"]) for i in result["issues"]] == [("QUOTES", 2)]
+
+
+def test_good_value_over_two_lines_next_to_text_after_quotes(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text('id,note,name\n1,"two\nlines" ,"ali" x\n')
+
+    result = junk_reader.read(path)
+
+    assert result["rows"] == [["1", "two\nlines", "ali x"]]
+    assert [(i["type"], i["line"]) for i in result["issues"]] == [("QUOTES", 2)]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+def test_old_mac_line_endings(tmp_path, encoding):
+    path = tmp_path / "users.csv"
+    path.write_bytes("id,name\r1,José\r\r2,sara\r".encode(encoding))
+
+    result = junk_reader.read(path)
+
+    assert result["columns"] == ["id", "name"]
+    assert result["rows"] == [["1", "José"], ["2", "sara"]]
+    assert [(i["type"], i["line"]) for i in result["issues"]] == [("BLANK", 3)]
+
+
+def test_repeated_header_is_skipped(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text("id,name\n1,ali\nid,name\n2,sara\n")
+
+    result = junk_reader.read(path)
+
+    assert result["rows"] == [["1", "ali"], ["2", "sara"]]
+    assert [(i["type"], i["line"]) for i in result["issues"]] == [("HEADER", 3)]

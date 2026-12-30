@@ -6,7 +6,7 @@ pub struct CsvReader;
 
 impl Reader for CsvReader {
     fn extensions(&self) -> &'static [&'static str] {
-        &["csv"]
+        &["csv", "tsv", "txt"]
     }
 
     fn open(&self, source: &Source) -> Result<Box<dyn Parser>, ReadError> {

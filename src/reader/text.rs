@@ -25,6 +25,7 @@ pub struct TextReader {
     guessed: bool,
     pending: VecDeque<Line>, // lines to read again
     line: usize,
+    line_end: u8,
 }
 
 impl TextReader {
@@ -54,7 +55,7 @@ impl TextReader {
         file.consume(marker.map_or(0, |(_, length)| length));
 
         // Encodings such as UTF-16 must be converted before looking for line breaks.
-        let input: Box<dyn BufRead + Send + Sync> = if encoding.is_ascii_compatible() {
+        let mut input: Box<dyn BufRead + Send + Sync> = if encoding.is_ascii_compatible() {
             Box::new(file)
         } else {
             Box::new(BufReader::new(Transcoder {
@@ -64,12 +65,15 @@ impl TextReader {
             }))
         };
 
+        let line_end = detect_line_end(input.fill_buf()?);
+
         Ok(Self {
             input,
             encoding,
             guessed,
             pending: VecDeque::new(),
             line: 0,
+            line_end,
         })
     }
 
@@ -126,11 +130,11 @@ impl TextReader {
     /// Reads one line from the file. Gives `None` at the end.
     fn read_line(&mut self) -> io::Result<Option<Line>> {
         let mut bytes = Vec::new();
-        if self.input.read_until(b'\n', &mut bytes)? == 0 {
+        if self.input.read_until(self.line_end, &mut bytes)? == 0 {
             return Ok(None);
         }
 
-        if bytes.ends_with(b"\n") {
+        if bytes.ends_with(&[self.line_end]) {
             bytes.pop();
             if bytes.ends_with(b"\r") {
                 bytes.pop();
@@ -168,6 +172,17 @@ impl TextReader {
     }
 }
 
+/// Old Mac files end their lines with `\r` and have no `\n` at all.
+fn detect_line_end(sample: &[u8]) -> u8 {
+    // A `\r` at the very end can be the first half of `\r\n`.
+    let before_last = &sample[..sample.len().saturating_sub(1)];
+    if before_last.contains(&b'\r') && !sample.contains(&b'\n') {
+        b'\r'
+    } else {
+        b'\n'
+    }
+}
+
 /// Guesses the encoding from the start of a file.
 fn detect(sample: &[u8]) -> &'static Encoding {
     // UTF-16 stores plain letters as two bytes, and one of them is zero.
@@ -191,7 +206,7 @@ fn detect(sample: &[u8]) -> &'static Encoding {
     // The sample can stop in the middle of a character, so end it at a line break.
     let end = sample
         .iter()
-        .rposition(|b| *b == b'\n')
+        .rposition(|b| matches!(b, b'\n' | b'\r'))
         .unwrap_or(sample.len());
 
     let mut good = 0;
@@ -249,6 +264,15 @@ mod tests {
         assert_eq!(detect(b"1,Jos\xe9\n"), WINDOWS_1252);
         assert_eq!(detect(&utf16le), UTF_16LE);
         assert_eq!(detect(&utf16be), UTF_16BE);
+    }
+
+    #[test]
+    fn detects_line_ends() {
+        assert_eq!(detect_line_end(b"id\r1\r2"), b'\r');
+        assert_eq!(detect_line_end(b"id\n1\n"), b'\n');
+        assert_eq!(detect_line_end(b"id\r\n1\r\n"), b'\n');
+        assert_eq!(detect_line_end(b"id\r"), b'\n');
+        assert_eq!(detect_line_end(b""), b'\n');
     }
 
     #[test]

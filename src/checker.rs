@@ -3,6 +3,7 @@ use std::{collections::HashSet, sync::Arc};
 use crate::primitives::{Issue, IssueType, Record, Row};
 
 pub struct Checker {
+    headers: Vec<String>,
     width: Option<usize>,
     seen: HashSet<u128>,
 }
@@ -15,6 +16,7 @@ impl Checker {
             Some(headers.len())
         };
         Self {
+            headers: headers.to_vec(),
             width,
             seen: HashSet::new(),
         }
@@ -22,6 +24,13 @@ impl Checker {
 
     pub fn width(&self) -> usize {
         self.width.unwrap_or(0)
+    }
+
+    fn is_header(&self, values: &[String]) -> bool {
+        let same = |(a, b): (&String, &String)| a.trim() == b.trim();
+        !self.headers.is_empty()
+            && self.headers.len() == values.len()
+            && self.headers.iter().zip(values).all(same)
     }
 
     pub fn check(&mut self, record: Record) -> (Option<Row>, Vec<Issue>) {
@@ -34,6 +43,12 @@ impl Checker {
 
         if values.iter().all(|value| value.trim().is_empty()) {
             issues.push(Issue::new(IssueType::BLANK, ptr, "skipped", raw));
+            return (None, issues);
+        }
+
+        if self.is_header(&values) {
+            let fix = "skipped repeated header";
+            issues.push(Issue::new(IssueType::HEADER, ptr, fix, raw));
             return (None, issues);
         }
 
@@ -107,6 +122,13 @@ mod tests {
         let (row, issues) = checker().check(record(2, &["", " "]));
         assert!(row.is_none());
         assert_eq!(issues[0].issue_type, IssueType::BLANK);
+    }
+
+    #[test]
+    fn repeated_header_is_skipped() {
+        let (row, issues) = checker().check(record(5, &["id", " name"]));
+        assert!(row.is_none());
+        assert_eq!(issues[0].issue_type, IssueType::HEADER);
     }
 
     #[test]

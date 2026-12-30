@@ -7,6 +7,10 @@ pub struct Spliter {
     values: Vec<String>, // finished values
     current: String,     // the value being read
     in_quotes: bool,
+    after_quotes: bool,          // the closing quote of this value was read
+    many_lines: bool,            // this value continued on another line
+    pub text_after_quotes: bool, // like "ali" x
+    pub broken_quotes: bool,     // the same, in a value of many lines
 }
 
 impl Spliter {
@@ -17,6 +21,10 @@ impl Spliter {
             values: Vec::new(),
             current: String::new(),
             in_quotes: false,
+            after_quotes: false,
+            many_lines: false,
+            text_after_quotes: false,
+            broken_quotes: false,
         }
     }
 
@@ -33,19 +41,27 @@ impl Spliter {
 
             if self.in_quotes {
                 if !is_quote {
+                    self.many_lines |= c == '\n';
                     self.current.push(c);
                 } else if rest[used..].starts_with(c) {
                     self.current.push(c); // "" inside quotes means one "
                     used *= 2;
                 } else {
                     self.in_quotes = false;
+                    self.after_quotes = true;
                 }
             } else if !self.delimiter.is_empty() && rest.starts_with(&self.delimiter) {
                 self.values.push(std::mem::take(&mut self.current));
+                self.after_quotes = false;
+                self.many_lines = false;
                 used = self.delimiter.len();
             } else if is_quote && self.current.is_empty() {
                 self.in_quotes = true;
             } else {
+                if self.after_quotes && !c.is_whitespace() {
+                    self.text_after_quotes |= !self.many_lines;
+                    self.broken_quotes |= self.many_lines;
+                }
                 self.current.push(c);
             }
 

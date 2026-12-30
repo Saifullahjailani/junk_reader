@@ -110,13 +110,13 @@ result["rows"]
 | `SHORT` | the row has too few values | fills the rest with `None` |
 | `LONG` | the row has too many values | moves them to `extra` |
 | `REPEATED` | the same row appeared before | keeps it |
-| `HEADER` | a column name is blank or repeated | gives it a new name |
-| `QUOTES` | a quote was never closed | keeps the quote as text |
+| `HEADER` | a column name is blank or repeated, or the whole header appears again in the file | gives the column a new name, or skips the repeated header |
+| `QUOTES` | a quote was never closed, or there is text after a closing quote | keeps the quote or the text |
 | `ENCODING` | some text is not in the expected encoding | reads it as Windows-1252, or replaces the unreadable characters if you chose the encoding |
 
 ## Limits
 
-- Only files ending in `.csv` are supported.
+- Only files ending in `.csv`, `.tsv` or `.txt` are supported.
 - Detection is a guess from the start of the file. Check `settings`, and pass the option yourself if a guess is wrong.
 - Older encodings other than Windows-1252 are not detected, so pass `encoding` for those files.
 - A header is found by comparing the first row with the rows below it. When a file has only words, there may be nothing to compare, and the first row is treated as the header. Pass `has_header=False` if it is not.

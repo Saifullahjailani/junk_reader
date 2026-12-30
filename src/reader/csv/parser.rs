@@ -136,8 +136,9 @@ impl Iterator for CsvParser {
             }
         }
 
-        // The quote never closed: put the lines back and keep the quote as text.
-        if spliter.in_quotes() {
+        // The quote never closed, or it closed at the start of another quoted
+        // value, as in 1,"ali and then 3,"omar". Put the lines back and keep the quote as text.
+        if spliter.in_quotes() || spliter.broken_quotes {
             self.text.put_back(extra);
 
             let no_quotes = Dialect {
@@ -159,6 +160,15 @@ impl Iterator for CsvParser {
                 raw: first.text,
                 issues,
             }));
+        }
+
+        if spliter.text_after_quotes {
+            issues.push(Issue::new(
+                IssueType::QUOTES,
+                ptr.clone(),
+                "kept text after quotes",
+                first.text.clone(),
+            ));
         }
 
         issues.extend(extra_issues);

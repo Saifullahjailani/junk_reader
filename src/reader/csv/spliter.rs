@@ -1,0 +1,93 @@
+use crate::primitives::Dialect;
+
+/// Splits the text of one record into values.
+pub struct Spliter {
+    delimiter: String,
+    quote: Option<char>,
+    values: Vec<String>, // finished values
+    current: String,     // the value being read
+    in_quotes: bool,
+}
+
+impl Spliter {
+    pub fn new(dialect: &Dialect) -> Self {
+        Self {
+            delimiter: dialect.delimiter.clone(),
+            quote: dialect.quote,
+            values: Vec::new(),
+            current: String::new(),
+            in_quotes: false,
+        }
+    }
+
+    pub fn in_quotes(&self) -> bool {
+        self.in_quotes
+    }
+
+    pub fn feed(&mut self, text: &str) {
+        let mut rest = text;
+
+        while let Some(c) = rest.chars().next() {
+            let is_quote = Some(c) == self.quote;
+            let mut used = c.len_utf8();
+
+            if self.in_quotes {
+                if !is_quote {
+                    self.current.push(c);
+                } else if rest[used..].starts_with(c) {
+                    self.current.push(c); // "" inside quotes means one "
+                    used *= 2;
+                } else {
+                    self.in_quotes = false;
+                }
+            } else if !self.delimiter.is_empty() && rest.starts_with(&self.delimiter) {
+                self.values.push(std::mem::take(&mut self.current));
+                used = self.delimiter.len();
+            } else if is_quote && self.current.is_empty() {
+                self.in_quotes = true;
+            } else {
+                self.current.push(c);
+            }
+
+            rest = &rest[used..];
+        }
+    }
+
+    /// Adds the last value and returns them all.
+    pub fn finish(mut self) -> Vec<String> {
+        self.values.push(self.current);
+        self.values
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn split(delimiter: &str, text: &str) -> Vec<String> {
+        let dialect = Dialect {
+            delimiter: delimiter.to_string(),
+            ..Default::default()
+        };
+        let mut spliter = Spliter::new(&dialect);
+        spliter.feed(text);
+        spliter.finish()
+    }
+
+    #[test]
+    fn splits_plain_values() {
+        assert_eq!(split(",", "1,ali,"), ["1", "ali", ""]);
+    }
+
+    #[test]
+    fn splits_on_long_delimiters() {
+        assert_eq!(split("||", "1||a|b"), ["1", "a|b"]);
+    }
+
+    #[test]
+    fn handles_quotes() {
+        assert_eq!(split(",", r#"1,"Smith, John""#), ["1", "Smith, John"]);
+        assert_eq!(split(",", r#""say ""hi""",2"#), [r#"say "hi""#, "2"]);
+        assert_eq!(split(",", r#"5" screen,2"#), [r#"5" screen"#, "2"]);
+    }
+}

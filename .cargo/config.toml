@@ -1,0 +1,5 @@
+# Python extension modules resolve Python's symbols when they are imported, so
+# the macOS linker must allow them to be undefined. maturin/uv passes these
+# flags itself; this makes plain `cargo build` work too.
+[target.'cfg(target_os = "macos")']
+rustflags = ["-C", "link-arg=-undefined", "-C", "link-arg=dynamic_lookup"]

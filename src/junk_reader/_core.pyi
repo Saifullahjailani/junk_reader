@@ -5,13 +5,17 @@ class RowReader:
     def __init__(
         self,
         path: str | PathLike[str],
-        delimiter: str = ",",
+        delimiter: str | None = None,
         has_header: bool = True,
         null_values: list[str] = ...,
         batch_size: int = 10_000,
+        encoding: str | None = None,
     ) -> None: ...
     @property
     def columns(self) -> list[str]: ...
+    @property
+    def settings(self) -> dict[str, str]:
+        """How the file is being read: encoding, delimiter and quote."""
     def take_issues(self) -> list[dict[str, Any]]:
         """Return the issues found since the last call."""
     def __iter__(self) -> RowReader: ...
@@ -19,7 +23,8 @@ class RowReader:
 
 def read(
     path: str | PathLike[str],
-    delimiter: str = ",",
+    delimiter: str | None = None,
     has_header: bool = True,
     null_values: list[str] = ...,
+    encoding: str | None = None,
 ) -> dict[str, Any]: ...

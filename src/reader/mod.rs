@@ -1,5 +1,6 @@
 mod csv;
 mod error;
+mod text;
 mod traits;
 
 pub use csv::CsvReader;

@@ -1,11 +1,7 @@
-use std::{
-    collections::VecDeque,
-    fs::File,
-    io::{self, BufRead, BufReader, Lines},
-};
-
+use super::detector::{self, SAMPLE_LINES};
 use super::spliter::Spliter;
 use crate::primitives::{Dialect, Issue, IssueType, Pointer, Record, Source};
+use crate::reader::text::{Line, TextReader};
 use crate::reader::{Parser, ReadError};
 
 /// A quoted value can continue over this many extra lines.
@@ -16,40 +12,52 @@ pub struct CsvParser {
     dialect: Dialect,
     headers: Vec<String>,
     header_issues: Vec<Issue>,
-    lines: Lines<BufReader<File>>,
-    pending: VecDeque<String>, // lines to read again
-    line: usize,
+    text: TextReader,
 }
 
 impl CsvParser {
     pub fn open(source: &Source) -> Result<Self, ReadError> {
+        let options = &source.options;
+        let mut text = TextReader::open(&source.path, options.encoding.as_deref())?;
+        let dialect = detector::detect(&text.peek(SAMPLE_LINES)?, options);
+
         let mut parser = Self {
             table: source.table.clone(),
-            dialect: source.options.dialect.clone().unwrap_or_default(),
+            dialect,
             headers: Vec::new(),
             header_issues: Vec::new(),
-            lines: BufReader::new(File::open(&source.path)?).lines(),
-            pending: VecDeque::new(),
-            line: 0,
+            text,
         };
+
+        if parser.text.guessed() {
+            parser.header_issues.push(Issue::new(
+                IssueType::ENCODING,
+                Pointer::new(source.table.clone(), 1),
+                format!("guessed {} for the whole file", parser.text.encoding()),
+                "",
+            ));
+        }
 
         if parser.dialect.has_header
             && let Some(first) = parser.next()
         {
             let first_line = first?;
             parser.headers = first_line.values;
-            parser.header_issues = first_line.issues;
+            parser.header_issues.extend(first_line.issues);
         }
 
         Ok(parser)
     }
-    fn next_line(&mut self) -> Option<io::Result<String>> {
-        let line = match self.pending.pop_front() {
-            Some(line) => Ok(line),
-            None => self.lines.next()?,
-        };
-        self.line += 1;
-        Some(line)
+
+    fn encoding_issue(&self, line: &Line) -> Option<Issue> {
+        line.problem.map(|problem| {
+            Issue::new(
+                IssueType::ENCODING,
+                Pointer::new(self.table.clone(), self.text.line()),
+                problem,
+                line.text.clone(),
+            )
+        })
     }
 }
 
@@ -61,27 +69,42 @@ impl Parser for CsvParser {
     fn header_issues(&self) -> &[Issue] {
         &self.header_issues
     }
+
+    fn settings(&self) -> Vec<(&'static str, String)> {
+        vec![
+            ("encoding", self.text.encoding().to_string()),
+            ("delimiter", self.dialect.delimiter.clone()),
+            (
+                "quote",
+                self.dialect.quote.map(String::from).unwrap_or_default(),
+            ),
+        ]
+    }
 }
 
 impl Iterator for CsvParser {
     type Item = Result<Record, ReadError>;
+
     fn next(&mut self) -> Option<Self::Item> {
-        let first = match self.next_line()? {
+        let first = match self.text.next_line()? {
             Ok(line) => line,
             Err(error) => return Some(Err(error.into())),
         };
-        let ptr = Pointer::new(self.table.clone(), self.line);
+        let ptr = Pointer::new(self.table.clone(), self.text.line());
+        let mut issues: Vec<Issue> = self.encoding_issue(&first).into_iter().collect();
 
         let mut spliter = Spliter::new(&self.dialect);
-        spliter.feed(&first);
+        spliter.feed(&first.text);
 
         // A quoted value can continue on the next lines, up to the limit.
         let mut extra = Vec::new();
+        let mut extra_issues = Vec::new();
         while spliter.in_quotes() && extra.len() < MAX_QUOTED_LINES {
-            match self.next_line() {
+            match self.text.next_line() {
                 Some(Ok(line)) => {
                     spliter.feed("\n");
-                    spliter.feed(&line);
+                    spliter.feed(&line.text);
+                    extra_issues.extend(self.encoding_issue(&line));
                     extra.push(line);
                 }
                 Some(Err(error)) => return Some(Err(error.into())),
@@ -91,43 +114,41 @@ impl Iterator for CsvParser {
 
         // The quote never closed: put the lines back and keep the quote as text.
         if spliter.in_quotes() {
-            self.line -= extra.len();
-            for line in extra.into_iter().rev() {
-                self.pending.push_front(line);
-            }
+            self.text.put_back(extra);
 
             let no_quotes = Dialect {
                 quote: None,
                 ..self.dialect.clone()
             };
             let mut spliter = Spliter::new(&no_quotes);
-            spliter.feed(&first);
+            spliter.feed(&first.text);
 
-            let issue = Issue::new(
+            issues.push(Issue::new(
                 IssueType::QUOTES,
                 ptr.clone(),
                 "kept quote as text",
-                first.clone(),
-            );
+                first.text.clone(),
+            ));
             return Some(Ok(Record {
                 ptr,
                 values: spliter.finish(),
-                raw: first,
-                issues: vec![issue],
+                raw: first.text,
+                issues,
             }));
         }
 
-        let mut raw = first;
+        issues.extend(extra_issues);
+        let mut raw = first.text;
         for line in extra {
             raw.push('\n');
-            raw.push_str(&line);
+            raw.push_str(&line.text);
         }
 
         Some(Ok(Record {
             ptr,
             values: spliter.finish(),
             raw,
-            issues: Vec::new(),
+            issues,
         }))
     }
 }

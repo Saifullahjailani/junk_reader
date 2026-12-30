@@ -7,6 +7,7 @@ use std::{
 pub enum ReadError {
     Io(io::Error),
     Unsupported(String),
+    UnknownEncoding(String),
 }
 
 impl fmt::Display for ReadError {
@@ -14,6 +15,7 @@ impl fmt::Display for ReadError {
         match self {
             Self::Io(error) => write!(f, "cannot read file error: {error}"),
             Self::Unsupported(ext) => write!(f, "unsupported extension: {ext}"),
+            Self::UnknownEncoding(name) => write!(f, "unknown encoding: {name}"),
         }
     }
 }
@@ -22,7 +24,7 @@ impl std::error::Error for ReadError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
-            Self::Unsupported(_) => None,
+            Self::Unsupported(_) | Self::UnknownEncoding(_) => None,
         }
     }
 }

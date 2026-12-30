@@ -3,6 +3,7 @@ use crate::primitives::Issue;
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Report {
     pub table: String,
+    pub settings: Vec<(&'static str, String)>, // how the file was read
     pub rows_read: usize,
     pub rows_clean: usize,
     pub rows_fixed: usize,

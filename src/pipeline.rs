@@ -16,6 +16,7 @@ impl RowStream {
     pub fn open(source: &Source) -> Result<Self, ReadError> {
         let parser = reader::open(source)?;
         let mut report = Report::new(source.table.clone());
+        report.settings = parser.settings();
 
         for issue in parser.header_issues() {
             report.add_issue(issue.clone());
@@ -110,7 +111,7 @@ pub fn read(source: &Source) -> Result<(Table, Report), ReadError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::primitives::{Dialect, ReadOptions};
+    use crate::primitives::ReadOptions;
 
     fn read_text(name: &str, text: &str, options: ReadOptions) -> (Table, Report) {
         let path = std::env::temp_dir().join(format!("junk_{name}_{}.csv", std::process::id()));
@@ -152,10 +153,7 @@ mod tests {
     #[test]
     fn names_columns_without_a_header() {
         let options = ReadOptions {
-            dialect: Some(Dialect {
-                has_header: false,
-                ..Default::default()
-            }),
+            has_header: Some(false),
             ..Default::default()
         };
         let (table, _) = read_text("no_header", "1,ali\n2,sara\n", options);

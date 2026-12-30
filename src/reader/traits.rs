@@ -9,4 +9,7 @@ pub trait Reader {
 pub trait Parser: Iterator<Item = Result<Record, ReadError>> + Send + Sync {
     fn headers(&self) -> &[String];
     fn header_issues(&self) -> &[Issue];
+
+    /// How the file is being read, such as its encoding.
+    fn settings(&self) -> Vec<(&'static str, String)>;
 }

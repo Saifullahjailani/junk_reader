@@ -1,8 +1,12 @@
-use crate::primitives::{Dialect, Field};
+use crate::primitives::Field;
 
+/// Settings that are `None` are detected from the file.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ReadOptions {
-    pub dialect: Option<Dialect>,
+    pub encoding: Option<String>,
+    pub delimiter: Option<String>,
+    pub quote: Option<char>,
+    pub has_header: Option<bool>,
     pub fields: Option<Vec<Field>>,
     pub null_values: Vec<String>,
     pub skip_rows: usize,

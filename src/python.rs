@@ -5,7 +5,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::pipeline::{self, RowStream};
-use crate::primitives::{Dialect, Issue, ReadOptions, Source};
+use crate::primitives::{Issue, ReadOptions, Source};
 use crate::reader::ReadError;
 
 impl From<ReadError> for PyErr {
@@ -19,9 +19,10 @@ impl From<ReadError> for PyErr {
 
 fn make_source(
     path: PathBuf,
-    delimiter: String,
+    delimiter: Option<String>,
     has_header: bool,
     null_values: Vec<String>,
+    encoding: Option<String>,
 ) -> Source {
     Source {
         table: path
@@ -31,15 +32,24 @@ fn make_source(
             .into_owned(),
         path,
         options: ReadOptions {
-            dialect: Some(Dialect {
-                delimiter,
-                has_header,
-                ..Default::default()
-            }),
+            encoding,
+            delimiter,
+            has_header: Some(has_header),
             null_values,
             ..Default::default()
         },
     }
+}
+
+fn settings_dict<'py>(
+    py: Python<'py>,
+    settings: &[(&'static str, String)],
+) -> PyResult<Bound<'py, PyDict>> {
+    let dict = PyDict::new(py);
+    for (name, value) in settings {
+        dict.set_item(name, value)?;
+    }
+    Ok(dict)
 }
 
 fn issue_dicts(py: Python<'_>, issues: Vec<Issue>) -> PyResult<Vec<Bound<'_, PyDict>>> {
@@ -56,15 +66,16 @@ fn issue_dicts(py: Python<'_>, issues: Vec<Issue>) -> PyResult<Vec<Bound<'_, PyD
 }
 
 #[pyfunction]
-#[pyo3(signature = (path, delimiter=",".to_string(), has_header=true, null_values=Vec::new()))]
+#[pyo3(signature = (path, delimiter=None, has_header=true, null_values=Vec::new(), encoding=None))]
 pub fn read(
     py: Python<'_>,
     path: PathBuf,
-    delimiter: String,
+    delimiter: Option<String>,
     has_header: bool,
     null_values: Vec<String>,
+    encoding: Option<String>,
 ) -> PyResult<Bound<'_, PyDict>> {
-    let source = make_source(path, delimiter, has_header, null_values);
+    let source = make_source(path, delimiter, has_header, null_values, encoding);
     let (table, report) = pipeline::read(&source)?;
 
     let mut columns = Vec::new();
@@ -80,6 +91,7 @@ pub fn read(
     let result = PyDict::new(py);
     result.set_item("columns", columns)?;
     result.set_item("rows", rows)?;
+    result.set_item("settings", settings_dict(py, &report.settings)?)?;
     result.set_item("issues", issue_dicts(py, report.issues)?)?;
     Ok(result)
 }
@@ -93,19 +105,20 @@ pub struct RowReader {
 #[pymethods]
 impl RowReader {
     #[new]
-    #[pyo3(signature = (path, delimiter=",".to_string(), has_header=true, null_values=Vec::new(), batch_size=10_000))]
+    #[pyo3(signature = (path, delimiter=None, has_header=true, null_values=Vec::new(), batch_size=10_000, encoding=None))]
     fn new(
         path: PathBuf,
-        delimiter: String,
+        delimiter: Option<String>,
         has_header: bool,
         null_values: Vec<String>,
         batch_size: usize,
+        encoding: Option<String>,
     ) -> PyResult<Self> {
         if batch_size == 0 {
             return Err(PyValueError::new_err("batch_size must be at least 1"));
         }
 
-        let source = make_source(path, delimiter, has_header, null_values);
+        let source = make_source(path, delimiter, has_header, null_values, encoding);
 
         Ok(Self {
             stream: RowStream::open(&source)?,
@@ -120,6 +133,12 @@ impl RowReader {
             .into_iter()
             .map(|column| column.name)
             .collect()
+    }
+
+    /// How the file is being read, such as its encoding and delimiter.
+    #[getter]
+    fn settings<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        settings_dict(py, &self.stream.report.settings)
     }
 
     /// Returns the issues found since the last call.

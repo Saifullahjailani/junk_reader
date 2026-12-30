@@ -1,3 +1,4 @@
+mod detector;
 mod parser;
 mod reader;
 mod spliter;

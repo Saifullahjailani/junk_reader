@@ -79,3 +79,111 @@ def test_unclosed_quote_keeps_the_other_rows(tmp_path):
         ("QUOTES", 2),
         ("QUOTES", 301),
     ]
+
+
+def test_repeated_and_blank_headers(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text("id,email,email,\n1,a,b,c\n")
+
+    result = junk_reader.read(path)
+
+    assert result["columns"] == ["id", "email", "email_2", "column_4"]
+    assert [issue["type"] for issue in result["issues"]] == ["HEADER", "HEADER"]
+
+
+def test_unclosed_quote_in_header(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text('id,"name\n1,ali\n')
+
+    result = junk_reader.read(path)
+
+    assert result["columns"] == ["id", '"name']
+    assert result["rows"] == [["1", "ali"]]
+    assert [issue["type"] for issue in result["issues"]] == ["QUOTES"]
+
+
+def test_one_bad_line_is_reported(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_bytes(b"id,name\n1,Jos\xe9\n2,Zo\xc3\xab\n")
+
+    result = junk_reader.read(path)
+
+    assert result["settings"]["encoding"] == "UTF-8"
+    assert result["rows"] == [["1", "José"], ["2", "Zoë"]]
+    assert [(i["type"], i["line"]) for i in result["issues"]] == [("ENCODING", 2)]
+
+
+def test_bad_line_far_into_a_file(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_bytes(b"id,name\n" + b"1,ali\n" * 20_000 + b"2,Jos\xe9\n")
+
+    result = junk_reader.read(path)
+
+    assert result["rows"][-1] == ["2", "José"]
+    assert ("ENCODING", 20_002) in [(i["type"], i["line"]) for i in result["issues"]]
+
+
+def test_old_encoding_is_guessed_and_reported_once(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_bytes("id,name\n1,José\n2,Zoë\n3,“hi”\n".encode("cp1252"))
+
+    result = junk_reader.read(path)
+
+    assert result["settings"]["encoding"] == "windows-1252"
+    assert result["rows"] == [["1", "José"], ["2", "Zoë"], ["3", "“hi”"]]
+    assert [issue["type"] for issue in result["issues"]] == ["ENCODING"]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-16-le", "utf-16-be"])
+def test_other_unicode_encodings(tmp_path, encoding):
+    path = tmp_path / "users.csv"
+    path.write_bytes("id,name\r\n1,José\r\n2,名前\r\n".encode(encoding))
+
+    result = junk_reader.read(path)
+
+    assert result["columns"] == ["id", "name"]
+    assert result["rows"] == [["1", "José"], ["2", "名前"]]
+    assert result["issues"] == []
+
+
+def test_chosen_encoding(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_bytes("id,name\n1,名前\n".encode("shift_jis"))
+
+    result = junk_reader.read(path, encoding="shift_jis")
+
+    assert result["rows"] == [["1", "名前"]]
+    assert result["issues"] == []
+
+    with pytest.raises(ValueError):
+        junk_reader.read(path, encoding="nonsense")
+
+
+def test_bad_encoding_with_quotes(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_bytes(b'id,note\n1,"two\nJos\xe9"\n2,"oops\n3,Jos\xe9\n4,Zo\xc3\xab\xc3\xab\n')
+
+    result = junk_reader.read(path)
+
+    assert result["rows"] == [
+        ["1", "two\nJosé"],
+        ["2", '"oops'],
+        ["3", "José"],
+        ["4", "Zoëë"],
+    ]
+    assert [(i["type"], i["line"]) for i in result["issues"]] == [
+        ("ENCODING", 3),
+        ("QUOTES", 4),
+        ("ENCODING", 5),
+    ]
+
+
+@pytest.mark.parametrize("delimiter", [",", ";", "\t", "|", "||"])
+def test_delimiter_is_detected(tmp_path, delimiter):
+    path = tmp_path / "users.csv"
+    path.write_text(f"id{delimiter}name\n1{delimiter}ali\n")
+
+    reader = junk_reader.RowReader(path)
+
+    assert reader.settings["delimiter"] == delimiter
+    assert list(reader) == [[["1", "ali"]]]

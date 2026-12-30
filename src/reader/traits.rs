@@ -6,6 +6,6 @@ pub trait Reader {
     fn open(&self, source: &Source) -> Result<Box<dyn Parser>, ReadError>;
 }
 
-pub trait Parser: Iterator<Item = Result<Record, ReadError>> {
+pub trait Parser: Iterator<Item = Result<Record, ReadError>> + Send + Sync {
     fn headers(&self) -> &[String];
 }

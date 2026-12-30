@@ -4,7 +4,7 @@ use crate::primitives::{Issue, IssueType, Record, Row};
 
 pub struct Checker {
     width: Option<usize>,
-    seen: HashSet<String>,
+    seen: HashSet<u128>,
 }
 
 impl Checker {
@@ -20,9 +20,17 @@ impl Checker {
         }
     }
 
+    pub fn width(&self) -> usize {
+        self.width.unwrap_or(0)
+    }
+
     pub fn check(&mut self, record: Record) -> (Option<Row>, Vec<Issue>) {
-        let Record { ptr, values, raw } = record;
-        let mut issues = Vec::new();
+        let Record {
+            ptr,
+            values,
+            raw,
+            mut issues,
+        } = record;
 
         if values.iter().all(|value| value.trim().is_empty()) {
             issues.push(Issue::new(IssueType::BLANK, ptr, "skipped", raw));
@@ -51,7 +59,8 @@ impl Checker {
             let fix = format!("moved {} to extra", found - width);
             issues.push(Issue::new(IssueType::LONG, ptr.clone(), fix, raw.clone()));
         }
-        if !self.seen.insert(row.sha256_digest.clone()) {
+        let digest = u128::from_str_radix(&row.sha256_digest[..32], 16).unwrap();
+        if !self.seen.insert(digest) {
             issues.push(Issue::new(IssueType::REPEATED, ptr, "kept", raw));
         }
         (Some(row), issues)
@@ -68,6 +77,7 @@ mod tests {
             ptr: Pointer::new("users", line),
             values: values.iter().map(|value| value.to_string()).collect(),
             raw: values.join(","),
+            issues: Vec::new(),
         }
     }
 

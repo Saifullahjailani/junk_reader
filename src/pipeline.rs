@@ -1,50 +1,78 @@
 use crate::checker::Checker;
 use crate::cleaner::Cleaner;
-use crate::primitives::{Column, DataType, IssueType, Report, Source, Table};
-use crate::reader::{self, ReadError};
+use crate::primitives::{CleanRow, Column, DataType, IssueType, Report, Source, Table};
+use crate::reader::{self, Parser, ReadError};
 
-pub fn read(source: &Source) -> Result<(Table, Report), ReadError> {
-    let parser = reader::open(source)?;
-    let headers = parser.headers().to_vec();
+pub struct RowStream {
+    parser: Box<dyn Parser>,
+    checker: Checker,
+    cleaner: Cleaner,
+    pub report: Report,
+}
 
-    let mut checker = Checker::new(&headers);
-    let cleaner = Cleaner::new(&source.options.null_values);
-    let mut report = Report::new(source.table.clone());
-    let mut rows = Vec::new();
+impl RowStream {
+    pub fn open(source: &Source) -> Result<Self, ReadError> {
+        let parser = reader::open(source)?;
 
-    for record in parser {
-        let (row, issues) = checker.check(record?);
-        report.rows_read += 1;
+        Ok(Self {
+            checker: Checker::new(parser.headers()),
+            cleaner: Cleaner::new(&source.options.null_values),
+            report: Report::new(source.table.clone()),
+            parser,
+        })
+    }
 
-        match row {
-            None => report.rows_skipped += 1,
-            Some(row) => {
-                if issues
-                    .iter()
-                    .all(|issue| issue.issue_type == IssueType::REPEATED)
-                {
-                    report.rows_clean += 1;
-                } else {
-                    report.rows_fixed += 1;
+    pub fn columns(&self) -> Vec<Column> {
+        columns(self.parser.headers(), self.checker.width())
+    }
+}
+
+impl Iterator for RowStream {
+    type Item = Result<CleanRow, ReadError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let record = match self.parser.next()? {
+                Ok(record) => record,
+                Err(error) => return Some(Err(error)),
+            };
+            let (row, issues) = self.checker.check(record);
+            self.report.rows_read += 1;
+
+            let clean = issues
+                .iter()
+                .all(|issue| issue.issue_type == IssueType::REPEATED);
+            for issue in issues {
+                self.report.add_issue(issue);
+            }
+
+            match row {
+                None => self.report.rows_skipped += 1, // blank: try the next one
+                Some(row) => {
+                    if clean {
+                        self.report.rows_clean += 1;
+                    } else {
+                        self.report.rows_fixed += 1;
+                    }
+                    return Some(Ok(self.cleaner.clean(row)));
                 }
-                rows.push(cleaner.clean(row));
             }
         }
-
-        for issue in issues {
-            report.add_issue(issue);
-        }
     }
-    let width = if headers.is_empty() {
-        rows.first().map_or(0, |row| row.values.len())
-    } else {
-        headers.len()
-    };
+}
 
-    let mut table = Table::new(source.table.clone(), columns(&headers, width));
+pub fn read(source: &Source) -> Result<(Table, Report), ReadError> {
+    let mut stream = RowStream::open(source)?;
+    let mut rows = Vec::new();
+
+    for row in &mut stream {
+        rows.push(row?);
+    }
+
+    let mut table = Table::new(source.table.clone(), stream.columns());
     table.rows = rows;
 
-    Ok((table, report))
+    Ok((table, stream.report))
 }
 
 fn columns(headers: &[String], width: usize) -> Vec<Column> {

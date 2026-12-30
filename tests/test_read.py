@@ -187,3 +187,36 @@ def test_delimiter_is_detected(tmp_path, delimiter):
 
     assert reader.settings["delimiter"] == delimiter
     assert list(reader) == [[["1", "ali"]]]
+
+
+def test_skip_rows(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text("Sales, report, 2026, final\n\nid;name\n1;ali\n")
+
+    result = junk_reader.read(path, skip_rows=2)
+
+    assert result["settings"]["delimiter"] == ";"
+    assert result["columns"] == ["id", "name"]
+    assert result["rows"] == [["1", "ali"]]
+
+
+def test_skip_more_rows_than_the_file_has(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text("id,name\n1,ali\n")
+
+    result = junk_reader.read(path, skip_rows=50)
+
+    assert result["columns"] == []
+    assert result["rows"] == []
+
+
+def test_max_rows(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_text("id\n1\n2\n3\n")
+
+    assert junk_reader.read(path, max_rows=2)["rows"] == [["1"], ["2"]]
+    assert junk_reader.read(path, max_rows=0)["rows"] == []
+    assert len(junk_reader.read(path, max_rows=99)["rows"]) == 3
+
+    reader = junk_reader.RowReader(path, batch_size=2, max_rows=3)
+    assert [len(batch) for batch in reader] == [2, 1]

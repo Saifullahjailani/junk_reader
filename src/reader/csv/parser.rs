@@ -21,6 +21,12 @@ impl CsvParser {
     pub fn open(source: &Source) -> Result<Self, ReadError> {
         let options = &source.options;
         let mut text = TextReader::open(&source.path, options.encoding.as_deref())?;
+        for _ in 0..options.skip_rows {
+            match text.next_line() {
+                Some(line) => line?,
+                None => break,
+            };
+        }
         let dialect = detector::detect(&text.peek(SAMPLE_LINES)?, options);
 
         let mut parser = Self {

@@ -23,6 +23,8 @@ fn make_source(
     has_header: bool,
     null_values: Vec<String>,
     encoding: Option<String>,
+    skip_rows: usize,
+    max_rows: Option<usize>,
 ) -> Source {
     Source {
         table: path
@@ -36,6 +38,8 @@ fn make_source(
             delimiter,
             has_header: Some(has_header),
             null_values,
+            skip_rows,
+            max_rows,
             ..Default::default()
         },
     }
@@ -66,7 +70,8 @@ fn issue_dicts(py: Python<'_>, issues: Vec<Issue>) -> PyResult<Vec<Bound<'_, PyD
 }
 
 #[pyfunction]
-#[pyo3(signature = (path, delimiter=None, has_header=true, null_values=Vec::new(), encoding=None))]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (path, delimiter=None, has_header=true, null_values=Vec::new(), encoding=None, skip_rows=0, max_rows=None))]
 pub fn read(
     py: Python<'_>,
     path: PathBuf,
@@ -74,8 +79,18 @@ pub fn read(
     has_header: bool,
     null_values: Vec<String>,
     encoding: Option<String>,
+    skip_rows: usize,
+    max_rows: Option<usize>,
 ) -> PyResult<Bound<'_, PyDict>> {
-    let source = make_source(path, delimiter, has_header, null_values, encoding);
+    let source = make_source(
+        path,
+        delimiter,
+        has_header,
+        null_values,
+        encoding,
+        skip_rows,
+        max_rows,
+    );
     let (table, report) = pipeline::read(&source)?;
 
     let mut columns = Vec::new();
@@ -105,7 +120,8 @@ pub struct RowReader {
 #[pymethods]
 impl RowReader {
     #[new]
-    #[pyo3(signature = (path, delimiter=None, has_header=true, null_values=Vec::new(), batch_size=10_000, encoding=None))]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (path, delimiter=None, has_header=true, null_values=Vec::new(), batch_size=10_000, encoding=None, skip_rows=0, max_rows=None))]
     fn new(
         path: PathBuf,
         delimiter: Option<String>,
@@ -113,12 +129,22 @@ impl RowReader {
         null_values: Vec<String>,
         batch_size: usize,
         encoding: Option<String>,
+        skip_rows: usize,
+        max_rows: Option<usize>,
     ) -> PyResult<Self> {
         if batch_size == 0 {
             return Err(PyValueError::new_err("batch_size must be at least 1"));
         }
 
-        let source = make_source(path, delimiter, has_header, null_values, encoding);
+        let source = make_source(
+            path,
+            delimiter,
+            has_header,
+            null_values,
+            encoding,
+            skip_rows,
+            max_rows,
+        );
 
         Ok(Self {
             stream: RowStream::open(&source)?,

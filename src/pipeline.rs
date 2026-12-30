@@ -10,6 +10,7 @@ pub struct RowStream {
     cleaner: Cleaner,
     pub report: Report,
     names: Vec<String>,
+    max_rows: Option<usize>,
 }
 
 impl RowStream {
@@ -22,7 +23,7 @@ impl RowStream {
             report.add_issue(issue.clone());
         }
 
-        let ptr = Pointer::new(source.table.clone(), 1);
+        let ptr = Pointer::new(source.table.clone(), source.options.skip_rows + 1);
         let (names, issues) = clean_headers(parser.headers(), &ptr);
         for issue in issues {
             report.add_issue(issue);
@@ -33,6 +34,7 @@ impl RowStream {
             report,
             names,
             parser,
+            max_rows: source.options.max_rows,
         })
     }
 
@@ -64,6 +66,10 @@ impl Iterator for RowStream {
     type Item = Result<CleanRow, ReadError>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        let returned = self.report.rows_clean + self.report.rows_fixed;
+        if self.max_rows.is_some_and(|max| returned >= max) {
+            return None;
+        }
         loop {
             let record = match self.parser.next()? {
                 Ok(record) => record,
@@ -159,5 +165,21 @@ mod tests {
 
         assert_eq!(table.columns[1].name, "column_2");
         assert_eq!(table.rows.len(), 2);
+    }
+
+    #[test]
+    fn skips_and_limits_rows() {
+        let options = ReadOptions {
+            skip_rows: 2,
+            max_rows: Some(2),
+            ..Default::default()
+        };
+        let text = "Sales report\n\nid;name;\n1;ali;x\n\n2;sara;y\n3;omar;z\n";
+        let (table, report) = read_text("limits", text, options);
+
+        assert_eq!(table.columns[1].name, "name");
+        assert_eq!(table.rows.len(), 2); // the blank line does not count
+        assert_eq!(table.rows[1].values[1], Some("sara".to_string()));
+        assert_eq!(report.issues[0].ptr.line, 3); // the blank header
     }
 }

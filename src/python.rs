@@ -110,7 +110,7 @@ pub fn read(
         skip_rows,
         max_rows,
     );
-    let (table, report) = pipeline::read(&source)?;
+    let (table, report) = py.detach(|| pipeline::read(&source))?;
 
     let mut columns = Vec::new();
     for column in table.columns {
@@ -213,7 +213,20 @@ impl RowReader {
         slf
     }
 
-    fn __next__(&mut self) -> PyResult<Option<Vec<Vec<Option<String>>>>> {
+    fn __next__(&mut self, py: Python<'_>) -> PyResult<Option<Vec<Vec<Option<String>>>>> {
+        let batch = py.detach(|| self.next_batch())?;
+
+        if batch.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(batch))
+        }
+    }
+}
+
+impl RowReader {
+    /// Reads the next rows without using Python.
+    fn next_batch(&mut self) -> Result<Vec<Vec<Option<String>>>, ReadError> {
         let mut batch = Vec::new();
 
         while batch.len() < self.batch_size {
@@ -233,10 +246,6 @@ impl RowReader {
             batch.push(row.values);
         }
 
-        if batch.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(batch))
-        }
+        Ok(batch)
     }
 }

@@ -1,3 +1,6 @@
+import threading
+import time
+
 import pytest
 
 import junk_reader
@@ -452,3 +455,28 @@ def test_backslash_quotes_and_spaces_before_quotes(tmp_path):
         ["3", 'say "hi"\nbye', "z"],
     ]
     assert result["issues"] == []
+
+
+@pytest.mark.parametrize(
+    "read", [junk_reader.read, lambda path: list(junk_reader.RowReader(path))]
+)
+def test_other_threads_can_run(tmp_path, read):
+    path = tmp_path / "users.csv"
+    path.write_text("id,name\n" + "".join(f"{i},user {i}\n" for i in range(200_000)))
+
+    ticks = 0
+    done = threading.Event()
+
+    def count():
+        nonlocal ticks
+        while not done.is_set():
+            ticks += 1
+            time.sleep(0.001)
+
+    thread = threading.Thread(target=count)
+    thread.start()
+    read(path)
+    done.set()
+    thread.join()
+
+    assert ticks > 10

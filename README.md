@@ -115,13 +115,13 @@ result["rows"]
 | `HEADER` | a column name is blank or repeated, or the whole header appears again in the file | gives the column a new name, or skips the repeated header |
 | `QUOTES` | a quote was never closed, or there is text after a closing quote | keeps the quote or the text |
 | `HIDDEN` | a value or column name has characters that nobody can see, such as a zero-width space | removes them, and turns special spaces into normal ones |
-| `ENCODING` | some text is not in the expected encoding | reads it as Windows-1252, or replaces the unreadable characters if you chose the encoding |
+| `ENCODING` | some text is not in the expected encoding | finds the most likely older encoding for it, or replaces the unreadable characters if you chose the encoding |
 
 ## Limits
 
 - Only files ending in `.csv`, `.tsv` or `.txt` are supported.
 - Detection is a guess from the start of the file. Check `settings`, and pass the option yourself if a guess is wrong.
-- Older encodings other than Windows-1252 are not detected, so pass `encoding` for those files.
+- Older encodings, such as Windows-1251 for Russian, are a guess based on the letters. With only a few words it can be wrong, so pass `encoding` if you know it.
 - A header is found by comparing the first row with the rows below it. When a file has only words, there may be nothing to compare, and the first row is treated as the header. Pass `has_header=False` if it is not.
 - Quotes inside a quoted value can be written as `""` or `\"`.
 - A quoted value can continue over at most 100 extra lines.

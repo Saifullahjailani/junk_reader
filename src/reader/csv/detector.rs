@@ -9,6 +9,7 @@ const DELIMITERS: [&str; 5] = [",", ";", "\t", "|", "||"];
 
 /// Guesses every setting that the user did not choose.
 pub fn detect(lines: &[&str], options: &ReadOptions) -> Dialect {
+    let lines = &without_comments(lines);
     let mut dialect = Dialect::default();
 
     dialect.quote = Some(options.quote.unwrap_or_else(|| detect_quote(lines)));
@@ -21,6 +22,22 @@ pub fn detect(lines: &[&str], options: &ReadOptions) -> Dialect {
         .unwrap_or_else(|| has_header(lines, &dialect, &options.null_values));
 
     dialect
+}
+
+/// Lines like "# note" say nothing about the table. The first line stays,
+/// because it can be a header like "#id,name".
+fn without_comments<'a>(lines: &[&'a str]) -> Vec<&'a str> {
+    let first = lines.iter().position(|line| !line.trim().is_empty());
+    let kept: Vec<&str> = lines
+        .iter()
+        .enumerate()
+        .filter(|(index, line)| Some(*index) == first || !line.trim_start().starts_with('#'))
+        .map(|(_, line)| *line)
+        .collect();
+
+    // In "#1,ali" and "#2,sara" the # is part of the values.
+    let rows = kept.iter().filter(|line| !line.trim().is_empty()).count();
+    if rows > 1 { kept } else { lines.to_vec() }
 }
 
 /// Uses `'` only when it surrounds values and there is no `"` at all.
@@ -143,6 +160,13 @@ mod tests {
 
         let text = detect(&["id,name", "1,O'Brien", "2,it's"], &options);
         assert_eq!(text.quote, Some('"'));
+    }
+
+    #[test]
+    fn comments_do_not_hide_the_delimiter() {
+        let lines = ["id\tname", "# a, b", "# c, d", "# e, f", "", "1\tali"];
+        assert_eq!(delimiter(&lines), "\t");
+        assert_eq!(delimiter(&["no;name", "#1;ali", "#2;sara"]), ";");
     }
 
     #[test]

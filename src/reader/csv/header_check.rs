@@ -51,7 +51,7 @@ pub fn votes(lines: &[&str], dialect: &Dialect, null_values: &[String]) -> (i32,
 
         let below: Vec<&str> = rest
             .iter()
-            .filter(|row| *row != first) // a header can be repeated in the file
+            .filter(|row| !repeats_header(row, first))
             .filter_map(|row| row.get(index))
             .map(String::as_str)
             .filter(|text| !is_missing(text))
@@ -64,6 +64,20 @@ pub fn votes(lines: &[&str], dialect: &Dialect, null_values: &[String]) -> (i32,
     }
 
     (strong, weak)
+}
+
+/// A header can be repeated in the file, also as a comment: "#id,name".
+fn repeats_header(row: &[String], header: &[String]) -> bool {
+    if row == header {
+        return true;
+    }
+    let is_comment = row.first().is_some_and(|value| value.starts_with('#'));
+    let same = row
+        .iter()
+        .zip(header)
+        .filter(|(value, name)| value.trim_start_matches('#').trim() == name.as_str())
+        .count();
+    is_comment && same * 2 > header.len()
 }
 
 /// Clear evidence: 1 for a header, -1 for data, 0 when unsure.
@@ -256,6 +270,12 @@ mod tests {
             "name,city",
             "sara,Herat"
         ]));
+    }
+
+    #[test]
+    fn a_header_can_be_repeated_as_a_comment() {
+        assert!(check(&["name,city,job", "#name,city,job,x", "ali,Kabul,x"]));
+        assert!(!check(&["ali,Kabul", "#sara,Kabul", "omar,Herat"]));
     }
 
     #[test]

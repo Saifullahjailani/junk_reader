@@ -121,11 +121,11 @@ impl CsvParser {
     }
 
     fn encoding_issue(&self, line: &Line) -> Option<Issue> {
-        line.problem.map(|problem| {
+        line.problem.as_ref().map(|problem| {
             Issue::new(
                 IssueType::ENCODING,
                 Pointer::new(self.table.clone(), self.text.line()),
-                problem,
+                problem.as_str(),
                 line.text.clone(),
             )
         })

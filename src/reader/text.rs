@@ -5,6 +5,7 @@ use std::{
     path::Path,
 };
 
+use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{CoderResult, Decoder, Encoding, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252};
 
 use super::ReadError;
@@ -15,7 +16,7 @@ const SAMPLE_BYTES: usize = 64 * 1024;
 pub struct Line {
     pub text: String,
     /// What was wrong with the encoding of this line, if anything.
-    pub problem: Option<&'static str>,
+    pub problem: Option<String>,
 }
 
 /// Reads any text file line by line, and turns it into UTF-8.
@@ -23,7 +24,8 @@ pub struct TextReader {
     input: Box<dyn BufRead + Send + Sync>,
     encoding: &'static Encoding,
     guessed: bool,
-    pending: VecDeque<Line>, // lines to read again
+    old_text: EncodingDetector, // learns from every line that is not UTF-8
+    pending: VecDeque<Line>,    // lines to read again
     line: usize,
     line_end: u8,
 }
@@ -45,15 +47,23 @@ impl TextReader {
         let mut file = BufReader::with_capacity(SAMPLE_BYTES, file);
         let sample = file.fill_buf().map_err(with_path)?;
 
+        let mut old_text = EncodingDetector::new(Iso2022JpDetection::Deny);
+        for line in sample.split(|b| matches!(b, b'\n' | b'\r')) {
+            if std::str::from_utf8(line).is_err() {
+                old_text.feed(line, false);
+                old_text.feed(b"\n", false);
+            }
+        }
+
         // Some files start with invisible bytes that name their encoding.
         let marker = Encoding::for_bom(sample);
         let (encoding, guessed) = match (marker, chosen) {
             (Some((encoding, _)), _) => (encoding, false),
             (None, Some(encoding)) => (encoding, false),
-            (None, None) => {
-                let encoding = detect(sample);
-                (encoding, encoding == WINDOWS_1252)
-            }
+            (None, None) => match detect(sample) {
+                Some(encoding) => (encoding, false),
+                None => (old_encoding(&old_text), true),
+            },
         };
         file.consume(marker.map_or(0, |(_, length)| length));
 
@@ -74,6 +84,7 @@ impl TextReader {
             input,
             encoding,
             guessed,
+            old_text,
             pending: VecDeque::new(),
             line: 0,
             line_end,
@@ -147,7 +158,7 @@ impl TextReader {
         Ok(Some(self.decode(bytes)))
     }
 
-    fn decode(&self, bytes: Vec<u8>) -> Line {
+    fn decode(&mut self, bytes: Vec<u8>) -> Line {
         let is_utf8 = self.encoding == UTF_8 || !self.encoding.is_ascii_compatible();
 
         // The user chose another encoding: always use it.
@@ -155,7 +166,7 @@ impl TextReader {
             let (text, bad) = self.encoding.decode_without_bom_handling(&bytes);
             return Line {
                 text: text.into_owned(),
-                problem: bad.then_some("replaced unreadable characters"),
+                problem: bad.then(|| "replaced unreadable characters".to_string()),
             };
         }
 
@@ -164,13 +175,22 @@ impl TextReader {
                 text,
                 problem: None,
             },
-            Err(error) => Line {
-                text: WINDOWS_1252
-                    .decode_without_bom_handling(error.as_bytes())
-                    .0
-                    .into_owned(),
-                problem: is_utf8.then_some("read as Windows-1252"),
-            },
+            Err(error) => {
+                let bytes = error.as_bytes();
+                let encoding = if self.guessed {
+                    self.encoding
+                } else {
+                    self.old_text.feed(bytes, false);
+                    self.old_text.feed(b"\n", false);
+                    old_encoding(&self.old_text)
+                };
+
+                let (text, bad) = encoding.decode_without_bom_handling(bytes);
+                Line {
+                    text: text.into_owned(),
+                    problem: (is_utf8 || bad).then(|| format!("read as {}", encoding.name())),
+                }
+            }
         }
     }
 }
@@ -186,8 +206,18 @@ fn detect_line_end(sample: &[u8]) -> u8 {
     }
 }
 
-/// Guesses the encoding from the start of a file.
-fn detect(sample: &[u8]) -> &'static Encoding {
+/// Guesses which older encoding was used, such as windows-1251 for Russian.
+fn old_encoding(detector: &EncodingDetector) -> &'static Encoding {
+    let encoding = detector.guess(None, Utf8Detection::Deny);
+    if encoding.is_ascii_compatible() {
+        encoding
+    } else {
+        WINDOWS_1252
+    }
+}
+
+/// Guesses the encoding from the start of a file. `None` means an older one.
+fn detect(sample: &[u8]) -> Option<&'static Encoding> {
     // UTF-16 stores plain letters as two bytes, and one of them is zero.
     let half = sample.len() / 2;
     let zeros = |start: usize| {
@@ -200,10 +230,10 @@ fn detect(sample: &[u8]) -> &'static Encoding {
     };
     let (even, odd) = (zeros(0), zeros(1));
     if odd * 2 > half && even * 10 < half {
-        return UTF_16LE;
+        return Some(UTF_16LE);
     }
     if even * 2 > half && odd * 10 < half {
-        return UTF_16BE;
+        return Some(UTF_16BE);
     }
 
     // The sample can stop in the middle of a character, so end it at a line break.
@@ -219,7 +249,7 @@ fn detect(sample: &[u8]) -> &'static Encoding {
         bad += usize::from(!chunk.invalid().is_empty());
     }
 
-    if bad > good { WINDOWS_1252 } else { UTF_8 }
+    (bad <= good).then_some(UTF_8)
 }
 
 /// Converts a whole file to UTF-8 while it is being read.
@@ -261,12 +291,12 @@ mod tests {
             .flat_map(u16::to_be_bytes)
             .collect();
 
-        assert_eq!(detect(b""), UTF_8);
-        assert_eq!(detect(b"id,name\n1,ali\n"), UTF_8);
-        assert_eq!(detect("1,José\n".as_bytes()), UTF_8);
-        assert_eq!(detect(b"1,Jos\xe9\n"), WINDOWS_1252);
-        assert_eq!(detect(&utf16le), UTF_16LE);
-        assert_eq!(detect(&utf16be), UTF_16BE);
+        assert_eq!(detect(b""), Some(UTF_8));
+        assert_eq!(detect(b"id,name\n1,ali\n"), Some(UTF_8));
+        assert_eq!(detect("1,José\n".as_bytes()), Some(UTF_8));
+        assert_eq!(detect(b"1,Jos\xe9\n"), None);
+        assert_eq!(detect(&utf16le), Some(UTF_16LE));
+        assert_eq!(detect(&utf16be), Some(UTF_16BE));
     }
 
     #[test]
@@ -280,6 +310,6 @@ mod tests {
 
     #[test]
     fn one_bad_line_does_not_change_the_encoding() {
-        assert_eq!(detect(b"Zo\xc3\xab\nJos\xc3\xa9\nJos\xe9\n"), UTF_8);
+        assert_eq!(detect(b"Zo\xc3\xab\nJos\xc3\xa9\nJos\xe9\n"), Some(UTF_8));
     }
 }

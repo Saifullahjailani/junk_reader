@@ -539,3 +539,45 @@ def test_identical_rows_are_all_returned(tmp_path):
 
     assert result["rows"] == [["1", "ali"], ["1", "ali"], ["2", "sara"], ["1", "ali"]]
     assert result["issues"] == []
+
+
+@pytest.mark.parametrize(
+    ("encoding", "name"),
+    [
+        ("windows-1251", "Андрей Сергеевич Иванов"),
+        ("windows-1252", "José Müller Peña"),
+        ("shift_jis", "山田太郎さんの名前"),
+        ("windows-1256", "محمد عبدالله الأحمد"),
+    ],
+)
+def test_old_encodings_are_detected(tmp_path, encoding, name):
+    path = tmp_path / "users.csv"
+    path.write_bytes(f"id,name\n1,{name}\n2,{name}\n".encode(encoding))
+
+    result = junk_reader.read(path)
+
+    assert result["rows"] == [["1", name], ["2", name]]
+    assert [issue["type"] for issue in result["issues"]] == ["ENCODING"]
+
+
+def test_russian_lines_in_a_utf8_file(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_bytes(
+        ("id,name\n" + "1,Žofie Dvořáková Růžičková\n" * 5).encode()
+        + "2,Андрей\n3,Наталья\n".encode("windows-1251")
+    )
+
+    result = junk_reader.read(path)
+
+    assert [row[1] for row in result["rows"]][5:] == ["Андрей", "Наталья"]
+    assert {issue["fix"] for issue in result["issues"]} == {"read as windows-1251"}
+
+
+def test_comments_do_not_hide_the_table(tmp_path):
+    path = tmp_path / "users.tsv"
+    path.write_text("id\tname\n# a, b\n# c, d\n# e, f\n1\tali\n2\tsara\n")
+
+    result = junk_reader.read(path)
+
+    assert result["settings"]["delimiter"] == "\t"
+    assert result["columns"] == ["id", "name"]

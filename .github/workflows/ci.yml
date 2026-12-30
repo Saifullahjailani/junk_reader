@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# A new push stops the older run of the same branch. A release has its own group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
 env:
   CARGO_TERM_COLOR: always
 

@@ -1,0 +1,142 @@
+# junk-reader
+
+Reads messy CSV files in Python, cleans the rows, and tells you what was wrong. It is written in Rust and can read very large files in batches.
+
+- Detects the encoding, delimiter, quote character and header.
+- Keeps going when a file has short rows, long rows, unclosed quotes or badly encoded text.
+- Reports each problem it finds, with the line number and the original text.
+
+## Install
+
+junk-reader is not on PyPI yet, so you build it from source. You need [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer.
+
+To use it in another project:
+
+```bash
+uv add /path/to/junk-reader
+```
+
+## Quick start
+
+Save this as `users.csv`:
+
+```text
+id;name;name
+1; ali ;Kabul
+2;sara
+
+3;omar;Herat;x
+```
+
+Then read it:
+
+```python
+import junk_reader
+
+result = junk_reader.read("users.csv")
+
+result["columns"]
+# ['id', 'name', 'name_2']
+
+result["rows"]
+# [['1', 'ali', 'Kabul'], ['2', 'sara', None], ['3', 'omar', 'Herat']]
+
+for issue in result["issues"]:
+    print(issue["line"], issue["type"], issue["fix"])
+# 1 HEADER renamed column 3 to name_2
+# 3 SHORT filled 1 missing
+# 4 BLANK skipped
+# 5 LONG moved 1 to extra
+```
+
+`read` returns a dictionary:
+
+| Key | What it holds |
+|---|---|
+| `columns` | the column names |
+| `rows` | the cleaned rows |
+| `extra` | values that did not fit in the columns, with their `row`, `line` and `values` |
+| `settings` | how the file was read: `encoding`, `delimiter`, `quote` and `has_header` |
+| `issues` | the problems found, with their `type`, `line`, `fix` and `before` (the original text) |
+
+Every value is text or `None`. Spaces around values are removed, and empty values become `None`. junk-reader does not convert numbers or dates.
+
+## Large files
+
+`read` keeps the whole file in memory. For large files, use `RowReader`, which gives you the rows in batches:
+
+```python
+reader = junk_reader.RowReader("users.csv", batch_size=2)
+
+for batch in reader:
+    print(len(batch), "rows")
+    issues = reader.take_issues()
+    extra = reader.take_extra()
+# 2 rows
+# 1 rows
+```
+
+Call `take_issues()` and `take_extra()` after each batch. They return what was found since the last call, and free that memory.
+
+`RowReader` also has `columns` and `settings`. If the file has no header, `columns` is empty until the first batch has been read.
+
+To find repeated rows, a small fingerprint of every different row stays in memory, so memory use still grows slowly with the size of the file.
+
+## Options
+
+Both `read` and `RowReader` accept these. Settings that you leave as `None` are detected from the file.
+
+| Option | Default | What it does |
+|---|---|---|
+| `delimiter` | `None` | the text between values, such as `";"` or `"\|\|"` |
+| `has_header` | `None` | whether the first row holds the column names |
+| `encoding` | `None` | such as `"utf-8"`, `"utf-16le"` or `"shift_jis"` |
+| `null_values` | `[]` | texts that mean "missing", such as `["NULL", "N/A"]` |
+| `skip_rows` | `0` | how many lines to ignore at the top of the file |
+| `max_rows` | `None` | the most rows to return |
+| `batch_size` | `10_000` | rows in each batch (`RowReader` only) |
+
+```python
+result = junk_reader.read("users.csv", delimiter=";", null_values=["Kabul"], max_rows=1)
+result["rows"]
+# [['1', 'ali', None]]
+```
+
+## Issue types
+
+| Type | What was wrong | What junk-reader does |
+|---|---|---|
+| `BLANK` | the row has no values | skips it |
+| `SHORT` | the row has too few values | fills the rest with `None` |
+| `LONG` | the row has too many values | moves them to `extra` |
+| `REPEATED` | the same row appeared before | keeps it |
+| `HEADER` | a column name is blank or repeated | gives it a new name |
+| `QUOTES` | a quote was never closed | keeps the quote as text |
+| `ENCODING` | some text is not in the expected encoding | reads it as Windows-1252, or replaces the unreadable characters if you chose the encoding |
+
+## Limits
+
+- Only files ending in `.csv` are supported.
+- Detection is a guess from the start of the file. Check `settings`, and pass the option yourself if a guess is wrong.
+- Older encodings other than Windows-1252 are not detected, so pass `encoding` for those files.
+- A header is found by comparing the first row with the rows below it. When a file has only words, there may be nothing to compare, and the first row is treated as the header. Pass `has_header=False` if it is not.
+- A quoted value can continue over at most 100 extra lines.
+
+## Development
+
+```bash
+uv sync
+cargo test
+uv run pytest
+```
+
+The code is in `src`:
+
+| Path | What it does |
+|---|---|
+| `reader/` | opens files and splits them into records |
+| `checker.rs` | finds blank, short, long and repeated rows |
+| `cleaner.rs` | trims values and finds missing ones |
+| `header.rs` | fixes column names |
+| `pipeline.rs` | connects all the steps |
+| `python.rs` | the Python functions |

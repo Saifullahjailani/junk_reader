@@ -310,3 +310,15 @@ def test_decimal_commas(tmp_path):
 
     assert result["settings"]["delimiter"] == ";"
     assert result["rows"] == [["ali", "2,50"], ["sara", "3,75"]]
+
+
+def test_header_is_compared_with_the_rows_below(tmp_path):
+    path = tmp_path / "countries.csv"
+
+    path.write_text("country,city\nAF,Kabul\nIR,Tehran\nUS,Boston\n")
+    assert junk_reader.read(path)["columns"] == ["country", "city"]
+
+    path.write_text("AF,Kabul\nIR,Tehran\nUS,Boston\nDE,Berlin\n")
+    result = junk_reader.read(path)
+    assert result["columns"] == ["column_1", "column_2"]
+    assert len(result["rows"]) == 4

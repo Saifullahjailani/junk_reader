@@ -4,13 +4,15 @@ What is in junk-reader. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.0] - not released yet
+## [0.3.0] - 2026-12-31
 
 ### Added
 
 - JSON and XML files return all their lists, each as a table. A list inside a row
   stays in its row, as JSON text.
 - `table=` also picks one list from a JSON or XML file.
+- `RemoteReader` reads a table from PostgreSQL, MySQL or MariaDB in batches, without
+  changing anything. SSL is on unless you turn it off.
 - `write` saves every batch of a reader as its own Vortex file, one at a time, and gives
   the path and issues of each.
 - Parquet files (`.parquet` and `.pq`) and Vortex files (`.vortex` and `.vtx`), read in

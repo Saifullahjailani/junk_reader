@@ -11,6 +11,8 @@ What is in junk-reader. The format follows
 - JSON and XML files return all their lists, each as a table. A list inside a row
   stays in its row, as JSON text.
 - `table=` also picks one list from a JSON or XML file.
+- `write` saves every batch of a reader as its own Vortex file, one at a time, and gives
+  the path and issues of each.
 - Parquet files (`.parquet` and `.pq`) and Vortex files (`.vortex` and `.vtx`), read in
   batches. Damaged parts are skipped and reported, and the other rows are returned.
 - Compressed files such as `users.csv.gz`, for all formats except Excel. A cut or
@@ -26,6 +28,7 @@ What is in junk-reader. The format follows
 
 ### Fixed
 
+- `RowReader` needed more and more memory on macOS for files with very many issues.
 - A file that was cut in the middle of a letter such as `é` could be read with the
   wrong encoding, if everything was on one line.
 

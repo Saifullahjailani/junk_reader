@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use pyo3::exceptions::{PyConnectionError, PyValueError};
@@ -9,7 +10,8 @@ use crate::pipeline::{self, RowStream};
 use crate::primitives::{CleanRow, Issue, ReadOptions, Source};
 use crate::reader::ReadError;
 use crate::reader::file::inner_path;
-use crate::reader::remote::{self, RemoteSource, RemoteTable};
+use crate::reader::remote::{self, Batch, RemoteSource, RemoteTable};
+use crate::writer::{ChunkWriter, WriteError};
 
 impl From<ReadError> for PyErr {
     fn from(error: ReadError) -> Self {
@@ -17,6 +19,16 @@ impl From<ReadError> for PyErr {
             ReadError::Io(error) => error.into(),
             ReadError::Connection(_) => PyConnectionError::new_err(error.to_string()),
             error => PyValueError::new_err(error.to_string()),
+        }
+    }
+}
+
+impl From<WriteError> for PyErr {
+    fn from(error: WriteError) -> Self {
+        match error {
+            WriteError::Read(error) => error.into(),
+            WriteError::Io(error) => error.into(),
+            WriteError::Vortex(_) => PyValueError::new_err(error.to_string()),
         }
     }
 }
@@ -86,12 +98,14 @@ fn make_settings<'py>(
     model(py, &CLASS, "Settings")?.call((), Some(&values))
 }
 
-fn make_issues(py: Python<'_>, issues: Vec<Issue>) -> PyResult<Vec<Bound<'_, PyAny>>> {
+/// Empties the list, but keeps its memory for the next issues. Some systems do
+/// not reuse the memory of large lists, so new ones would add up.
+fn make_issues<'py>(py: Python<'py>, issues: &mut Vec<Issue>) -> PyResult<Vec<Bound<'py, PyAny>>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     let class = model(py, &CLASS, "Issue")?;
 
     let mut items = Vec::with_capacity(issues.len());
-    for issue in issues {
+    for issue in issues.drain(..) {
         let issue_type = format!("{:?}", issue.issue_type);
         items.push(class.call1((
             issue_type,
@@ -111,12 +125,13 @@ struct Extra {
     values: Vec<String>,
 }
 
-fn make_extras(py: Python<'_>, extras: Vec<Extra>) -> PyResult<Vec<Bound<'_, PyAny>>> {
+/// Empties the list and keeps its memory, like `make_issues`.
+fn make_extras<'py>(py: Python<'py>, extras: &mut Vec<Extra>) -> PyResult<Vec<Bound<'py, PyAny>>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     let class = model(py, &CLASS, "Extra")?;
 
     let mut items = Vec::with_capacity(extras.len());
-    for extra in extras {
+    for extra in extras.drain(..) {
         items.push(class.call1((extra.row, extra.line, extra.values))?);
     }
     Ok(items)
@@ -154,7 +169,7 @@ pub fn read(
         table,
         max_unpacked_bytes,
     );
-    let (found, report) = py.detach(|| pipeline::read(&source))?;
+    let (found, mut report) = py.detach(|| pipeline::read(&source))?;
 
     static TABLE: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     let class = model(py, &TABLE, "Table")?;
@@ -173,14 +188,14 @@ pub fn read(
             }
             rows.push(row.values);
         }
-        tables.push(class.call1((table.name, columns, rows, make_extras(py, extras)?))?);
+        tables.push(class.call1((table.name, columns, rows, make_extras(py, &mut extras)?))?);
     }
 
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     model(py, &CLASS, "ReadResult")?.call1((
         tables,
         make_settings(py, &report.settings)?,
-        make_issues(py, report.issues)?,
+        make_issues(py, &mut report.issues)?,
     ))
 }
 
@@ -270,12 +285,12 @@ impl RowReader {
 
     /// Returns the issues found since the last call.
     fn take_issues<'py>(&mut self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyAny>>> {
-        make_issues(py, std::mem::take(&mut self.stream.report.issues))
+        make_issues(py, &mut self.stream.report.issues)
     }
 
     /// Returns the extra values found since the last call.
     fn take_extra<'py>(&mut self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyAny>>> {
-        make_extras(py, std::mem::take(&mut self.extras))
+        make_extras(py, &mut self.extras)
     }
 
     fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
@@ -336,6 +351,64 @@ impl RowReader {
 
         Ok(batch)
     }
+
+    /// Looks for another row, which stays for the next batch.
+    fn has_more(&mut self) -> Result<bool, ReadError> {
+        if self.next_row.is_none()
+            && let Some(row) = self.stream.next()
+        {
+            self.next_row = Some((self.stream.table(), row?));
+        }
+        Ok(self.next_row.is_some())
+    }
+
+    /// Saves rows until there is a new file, and returns false at the end. The
+    /// issues are the ones from the rows that were read.
+    fn write_chunk(
+        &mut self,
+        writer: &mut ChunkWriter,
+        issues: &mut Vec<Issue>,
+    ) -> Result<bool, WriteError> {
+        let result = self.write_batch(writer);
+        issues.append(&mut self.stream.report.issues);
+        if !matches!(result, Ok(true)) || !writer.has_written() {
+            return result;
+        }
+        // Issues after the last row belong to the last file, so the end must be
+        // found now. Other issues stay for the next file.
+        let result = match self.has_more() {
+            Ok(true) => return Ok(true),
+            Ok(false) => self.write_batch(writer),
+            Err(error) => writer.finish().and(Err(error.into())),
+        };
+        issues.append(&mut self.stream.report.issues);
+        result
+    }
+
+    /// Saves the next rows, and returns false at the end.
+    fn write_batch(&mut self, writer: &mut ChunkWriter) -> Result<bool, WriteError> {
+        let batch = match self.next_batch() {
+            Ok(batch) => batch,
+            Err(error) => {
+                writer.finish()?; // the rows before the error are good
+                return Err(error.into());
+            }
+        };
+        if !batch.is_empty() {
+            writer.add(self.current, self.table(), self.columns(), batch)?;
+            return Ok(true);
+        }
+
+        for table in 0..self.stream.table_count() {
+            if self.rows_returned.get(table).is_none_or(|rows| *rows == 0) {
+                let columns = self.stream.columns(table);
+                let columns = columns.into_iter().map(|column| column.name).collect();
+                writer.add(table, self.stream.table_name(table), columns, Vec::new())?;
+            }
+        }
+        writer.finish()?;
+        Ok(false)
+    }
 }
 
 /// Reads one table from a server, in batches.
@@ -344,6 +417,7 @@ pub struct RemoteReader {
     reader: Box<dyn RemoteTable>,
     batch_size: usize,
     table: String,
+    has_returned_rows: bool,
 }
 
 #[pymethods]
@@ -376,6 +450,7 @@ impl RemoteReader {
             reader: py.detach(|| remote::open(&source))?,
             batch_size,
             table: source.table,
+            has_returned_rows: false,
         })
     }
 
@@ -394,7 +469,141 @@ impl RemoteReader {
     }
 
     fn __next__(&mut self, py: Python<'_>) -> PyResult<Option<Vec<Vec<Option<String>>>>> {
-        let batch = py.detach(|| self.reader.next_batch(self.batch_size))?;
+        let batch = py.detach(|| self.next_batch())?;
         Ok(Some(batch).filter(|batch| !batch.is_empty()))
+    }
+}
+
+impl RemoteReader {
+    fn next_batch(&mut self) -> Result<Batch, ReadError> {
+        let batch = self.reader.next_batch(self.batch_size)?;
+        self.has_returned_rows |= !batch.is_empty();
+        Ok(batch)
+    }
+
+    /// Saves the next rows, and returns false at the end.
+    fn write_batch(&mut self, writer: &mut ChunkWriter) -> Result<bool, WriteError> {
+        let batch = match self.next_batch() {
+            Ok(batch) => batch,
+            Err(error) => {
+                writer.finish()?;
+                return Err(error.into());
+            }
+        };
+        let is_end = batch.is_empty();
+        if !is_end || !self.has_returned_rows {
+            writer.add(0, &self.table, self.columns(), batch)?;
+        }
+        if is_end {
+            writer.finish()?;
+        }
+        Ok(!is_end)
+    }
+}
+
+#[derive(FromPyObject)]
+pub enum SharedReader {
+    File(Py<RowReader>),
+    Remote(Py<RemoteReader>),
+}
+
+/// Saves every batch of a reader as a Vortex file. The files are written one at
+/// a time, when Python asks for the next one.
+#[pyfunction]
+pub fn write(py: Python<'_>, reader: SharedReader, folder: PathBuf) -> PyResult<WriteStream> {
+    let chunk_rows = match &reader {
+        SharedReader::File(reader) => reader.try_borrow(py)?.batch_size,
+        SharedReader::Remote(reader) => reader.try_borrow(py)?.batch_size,
+    };
+    Ok(WriteStream {
+        reader,
+        writer: ChunkWriter::new(folder, chunk_rows)?,
+        ready: VecDeque::new(),
+        issues: Vec::new(),
+        error: None,
+        finished: false,
+    })
+}
+
+/// What `write` returns.
+#[pyclass]
+pub struct WriteStream {
+    reader: SharedReader,
+    writer: ChunkWriter,
+    /// Files that are written, but not returned yet.
+    ready: VecDeque<(PathBuf, Vec<Issue>)>,
+    /// Issues that were found since the last file.
+    issues: Vec<Issue>,
+    /// Is raised after the files that are ready.
+    error: Option<WriteError>,
+    finished: bool,
+}
+
+#[pymethods]
+impl WriteStream {
+    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __next__<'py>(&mut self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        while self.ready.is_empty() && !self.finished {
+            self.write_next(py)?;
+            py.check_signals()?; // Ctrl+C, or a time limit of Celery
+        }
+
+        if let Some((path, mut issues)) = self.ready.pop_front() {
+            static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+            let chunk = model(py, &CLASS, "Chunk")?;
+            let chunk = chunk.call1((path, make_issues(py, &mut issues)?))?;
+            if self.issues.is_empty() {
+                self.issues = issues; // its memory is used again
+            }
+            return Ok(Some(chunk));
+        }
+        match self.error.take() {
+            Some(error) => Err(error.into()),
+            None => Ok(None),
+        }
+    }
+}
+
+impl WriteStream {
+    /// Saves the next rows. Not every call makes a file, because the tables of
+    /// a file can take turns.
+    fn write_next(&mut self, py: Python<'_>) -> PyResult<()> {
+        let writer = &mut self.writer;
+        let result = match &self.reader {
+            SharedReader::File(reader) => {
+                let mut reader = reader.try_borrow_mut(py)?;
+                let reader = &mut *reader;
+                let issues = &mut self.issues;
+                py.detach(|| reader.write_chunk(writer, issues))
+            }
+            SharedReader::Remote(reader) => {
+                let mut reader = reader.try_borrow_mut(py)?;
+                let reader = &mut *reader;
+                py.detach(|| reader.write_batch(writer))
+            }
+        };
+
+        for path in self.writer.take_written() {
+            let issues = std::mem::take(&mut self.issues);
+            self.ready.push_back((path, issues));
+        }
+        match result {
+            Ok(more) => self.finished = !more,
+            Err(error) => {
+                self.finished = true;
+                self.error = Some(error);
+            }
+        }
+        // Without a file to return them with, the issues go back to the reader.
+        if self.finished
+            && let SharedReader::File(reader) = &self.reader
+        {
+            let mut reader = reader.try_borrow_mut(py)?;
+            reader.stream.report.issues.append(&mut self.issues);
+        }
+        Ok(())
     }
 }

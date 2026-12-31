@@ -171,3 +171,24 @@ def test_ssl_on_and_off(db):
 
 def test_the_class_is_public():
     assert "RemoteReader" in junk_reader.__all__
+
+
+def test_write_saves_every_batch(db, tmp_path):
+    db.execute("CREATE TABLE junk_test.users (id int, name text)")
+    db.execute("INSERT INTO junk_test.users SELECT i, nullif('u' || i, 'u5') FROM generate_series(1, 5) i")
+    db.execute("CREATE TABLE junk_test.empty (id int)")
+
+    stream = junk_reader.write(RemoteReader(URL, "junk_test.users", batch_size=2), tmp_path)
+    chunks = [(path.name, issues) for path, issues in stream]
+    assert chunks == [(f"junk_test.users_{i}.vortex", []) for i in (1, 2, 3)]
+    assert len(list(junk_reader.write(RemoteReader(URL, "junk_test.empty"), tmp_path))) == 1
+
+    files = {path.name: junk_reader.read(path) for path in tmp_path.iterdir()}
+    assert {name: len(result.rows) for name, result in files.items()} == {
+        "junk_test.users_1.vortex": 2,
+        "junk_test.users_2.vortex": 2,
+        "junk_test.users_3.vortex": 1,
+        "junk_test.empty_1.vortex": 0,
+    }
+    assert files["junk_test.users_3.vortex"].rows == [["5", None]]
+    assert files["junk_test.empty_1.vortex"].columns == ["id"]

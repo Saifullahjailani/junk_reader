@@ -143,6 +143,33 @@ issues = reader.take_issues()  # found after the last row
 - **Each batch has rows of only one table.** Use `table` to know which one, in Excel, SQL, JSON and XML files.
 - `.xlsb`, `.xls` and `.ods` files are loaded completely. All other formats are streamed.
 
+### Save as Vortex files
+
+`write` saves every batch of a `RowReader` as its own [Vortex](#vortex) file. Loop over it, and you get the path and the issues of each file:
+
+```python
+reader = junk_reader.RowReader("users.csv", batch_size=2)
+
+for path, issues in junk_reader.write(reader, "chunks"):
+    print(path.name, [issue.type for issue in issues])
+# users_1.vortex ['HEADER', 'SHORT']
+# users_2.vortex ['BLANK', 'LONG']
+
+junk_reader.read("chunks/users_2.vortex").rows
+# [['3', 'omar', 'Herat']]
+```
+
+- **Nothing is written without the loop.** Each step writes one file, so only a few batches are in memory.
+- **The files are named after the table.** Every table counts from 1. Letters that a file name cannot have, such as `/`, become `_`.
+- **`batch_size` is the number of rows in a file.** For large files, more rows such as `100_000` are faster and give fewer files.
+- **A file is never replaced.** If one exists, you get a `FileExistsError`, so use a new folder for every run.
+- The issues are the ones found since the file before. The last file also has those from the end.
+- All columns are text. When new columns are found later, only the files after that have them.
+- A table without rows gets one empty file with its columns.
+- Values that did not fit in a row are not in the files. Call `reader.take_extra()` in the loop to get them.
+- An error is raised after the files that were written before it. Issues without a file are in `reader.take_issues()`.
+- A `RemoteReader` works too, and has no issues.
+
 ### Save to a database
 
 This works for files of any size, because only one batch is in memory:
@@ -502,6 +529,7 @@ The code is in `src`:
 |---|---|
 | `reader/file/` | opens files and splits them into records |
 | `reader/remote/` | reads tables from servers |
+| `writer/` | saves tables as Vortex files |
 | `checker.rs` | finds blank, short and long rows, and repeated headers |
 | `cleaner.rs` | trims values and finds missing ones |
 | `header.rs` | fixes column names |

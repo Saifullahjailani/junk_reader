@@ -1,7 +1,8 @@
 """What junk-reader returns."""
 
 from dataclasses import dataclass
-from typing import Literal
+from pathlib import Path
+from typing import Literal, NamedTuple
 
 IssueType = Literal[
     "BLANK",
@@ -85,3 +86,11 @@ class ReadResult:
     def extra(self) -> list[Extra]:
         """The extra values of the first table."""
         return self.tables[0].extra
+
+
+class Chunk(NamedTuple):
+    """A file that `write` saved."""
+
+    path: Path
+    issues: list[Issue]
+    """The issues found since the last chunk."""

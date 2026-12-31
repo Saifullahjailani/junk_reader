@@ -1,4 +1,16 @@
-from junk_reader._core import RemoteReader, RowReader, read
-from junk_reader.models import Extra, Issue, ReadResult, Settings, Table
+from junk_reader._core import RemoteReader, RowReader, WriteStream, read, write
+from junk_reader.models import Chunk, Extra, Issue, ReadResult, Settings, Table
 
-__all__ = ["Extra", "Issue", "ReadResult", "RemoteReader", "RowReader", "Settings", "Table", "read"]
+__all__ = [
+    "Chunk",
+    "Extra",
+    "Issue",
+    "ReadResult",
+    "RemoteReader",
+    "RowReader",
+    "Settings",
+    "Table",
+    "WriteStream",
+    "read",
+    "write",
+]

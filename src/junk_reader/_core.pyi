@@ -1,6 +1,6 @@
 from os import PathLike
 
-from junk_reader.models import Extra, Issue, ReadResult, Settings
+from junk_reader.models import Chunk, Extra, Issue, ReadResult, Settings
 
 class RowReader:
     def __init__(
@@ -71,3 +71,15 @@ def read(
     max_unpacked_bytes: int | None = 1_000_000_000,
 ) -> ReadResult:
     """Read a whole file. Use RowReader for very large files."""
+
+class WriteStream:
+    """What `write` returns. Each step writes one file."""
+
+    def __iter__(self) -> WriteStream: ...
+    def __next__(self) -> Chunk: ...
+
+def write(reader: RowReader | RemoteReader, folder: str | PathLike[str]) -> WriteStream:
+    """Save every batch as a Vortex file, such as users_1.vortex, while you loop over it.
+
+    for path, issues in write(reader, folder): ...
+    """

@@ -30,15 +30,6 @@ impl Columns {
         self.find(self.names.len(), name);
     }
 
-    /// Gives a column a new name, which no other column has.
-    pub fn rename(&mut self, from: &str, to: &str) {
-        if let Some(column) = self.names.iter().position(|name| name == from) {
-            self.by_key.retain(|_, found| *found != column);
-            self.by_key.insert(to.to_string(), column);
-            self.names[column] = to.to_string();
-        }
-    }
-
     /// Makes the record of one row, and reports new names for its keys.
     pub fn record(
         &mut self,

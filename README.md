@@ -96,7 +96,7 @@ users[0]
 | `columns` | the column names of the first table |
 | `rows` | the rows of the first table |
 | `extra` | values of the first table that had no column, as `Extra` objects with `row` (position in `rows`), `line` and `values` |
-| `tables` | all tables, as `Table` objects with `name`, `columns`, `rows` and `extra`. Excel and SQL files can have several, other files have one. |
+| `tables` | all tables, as `Table` objects with `name`, `columns`, `rows` and `extra`. Excel, SQL, JSON and XML files can have several, other files have one. |
 | `issues` | the problems found, as `Issue` objects with `type`, `line`, `fix`, `before` (the original text) and `table` (its name) |
 | `settings` | how the file was read: `encoding`, `delimiter`, `quote`, `has_header` and `list_name` (where the rows are, in JSON, XML, Excel and SQL). A setting is `None` if the format does not have it. |
 
@@ -139,8 +139,7 @@ issues = reader.take_issues()  # found after the last row
 
 - **Call `take_issues()` and `take_extra()` after each batch.** They also free that memory.
 - **Read `columns` after each batch.** JSON, XML and SQL files can get new columns later, at the end of the list. Rows from earlier batches are then shorter. If a file has no header, `columns` is empty until the first batch.
-- **Each batch has rows of only one table.** Use `table` to know which one, in Excel and SQL files.
-- In SQL files, a [rename](#sql) can also change `table` and the names in `columns`.
+- **Each batch has rows of only one table.** Use `table` to know which one, in Excel, SQL, JSON and XML files.
 - `.xlsb`, `.xls` and `.ods` files are loaded completely. All other formats are streamed.
 
 ### Save to a database
@@ -187,9 +186,9 @@ The format is chosen by the file ending, and all formats use the same two functi
 | [CSV and text](#csv-and-text) | `.csv`, `.tsv`, `.txt` | one |
 | [Excel](#excel) | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods` | one for each sheet |
 | [SQL](#sql) | `.sql` | all tables in the dump |
-| [JSON](#json) | `.json` | one |
+| [JSON](#json) | `.json` | one for each list of objects |
 | [JSON Lines](#json-lines) | `.jsonl`, `.ndjson` | one |
-| [XML](#xml) | `.xml` | one |
+| [XML](#xml) | `.xml` | one for each list of rows |
 
 ### CSV and text
 
@@ -240,7 +239,8 @@ for table in result.tables:
 
 - **All tables are read**, in the order of their first rows. Tables without rows follow at the end. Pass `table="users"` to read only one.
 - **Rows come from** `INSERT`, `REPLACE` and Postgres `COPY ... FROM stdin`. Column names come from the `INSERT`, or from `CREATE TABLE`.
-- **New and renamed columns are applied**, from `ALTER TABLE ... ADD`, `RENAME`, `CHANGE` and `sp_rename`. Renamed tables too. A new column goes at the end when rows were already read.
+- **New columns are applied**, from `ALTER TABLE ... ADD`. A new column goes at the end when rows were already read.
+- **Names never change.** When a statement renames a table or a column, you keep the old name and get a `SKIPPED` issue. Rows that are inserted later with the new name still go to the same table and column. If a new table or column then takes the old name, it gets a number, like `users_2`, and a `HEADER` issue.
 - **By design, nothing that loses data is applied.** `DELETE`, `UPDATE`, `TRUNCATE`, `MERGE`, `DROP COLUMN` and `DROP TABLE` are not applied. The rows and columns stay, and a `SKIPPED` issue says which statement it was. It is only reported when the table already has rows, or for `DROP COLUMN`.
 - An `INSERT ... SELECT` has no rows in the file, so it is reported as `SKIPPED`. Rows inside functions and triggers are ignored.
 - **Values are text.** Escapes such as `\n` are read the way each database writes them. `CAST('5' AS int)`, `'5'::int`, `to_date('...')` and `N'...'` give the text inside, and other expressions, such as `now()`, stay as they are.
@@ -259,6 +259,7 @@ Files ending in `.json` are read like JSON Lines, so columns, repairs and issues
 |---|---|
 | `[{"id": 1}, {"id": 2}]` | every object in the list |
 | `{"total": 2, "users": [{"id": 1}, {"id": 2}]}` | every object in the list `users` |
+| `{"users": [{"id": 1}], "orders": [{"no": 7}]}` | two tables, `users` and `orders` |
 | `{"id": 1, "name": "ali"}` | one row |
 | one object on each line | every line |
 
@@ -273,8 +274,10 @@ result.settings.list_name
 # 'data.users'
 ```
 
-- **`settings.list_name` says which list was read.** If there are several lists of objects, the longest one in the first 1 MB is used. The other values are reported as `SKIPPED`.
-- If a single object has a list of objects inside it, that list becomes the rows.
+- **Every list of objects is a table**, in the order of the file, and `rows` holds the first one. A list inside another object is named with a dot, like `shop.orders`. Values next to the lists are reported as `SKIPPED`.
+- **A list inside a row stays in its row**, as JSON text.
+- Pass `table="orders"` to read only one list. The end of the name is enough, so this also finds `shop.orders`.
+- `settings.list_name` is the name of the first table.
 - Large files are read in pieces, even if everything is on one line.
 - Lists without objects, like `[[1, "ali"]]`, raise a `ValueError`.
 
@@ -339,7 +342,8 @@ result.settings.list_name
 # 'users.user'
 ```
 
-- **`settings.list_name` says which tag holds the rows.** It is found in the first 1 MB of the file. Values around the rows are reported as `SKIPPED`.
+- **Every list of rows is a table**, named after its tags, like `shop.users.user` and `shop.orders.order`. `rows` holds the first one, and `settings.list_name` is its name. Values around the rows are reported as `SKIPPED`.
+- Pass `table="order"` to read only one list. The end of the name is enough.
 - **Repeated or nested tags inside a row become JSON text**, in one column.
 - An attribute of a value gets its own column, such as `price.unit`.
 - **Broken rows are repaired where possible**, and reported as `BROKEN`: missing or extra closing tags, attributes without quotes, a `<` in a text, or a file that was cut.
@@ -360,7 +364,7 @@ Both `read` and `RowReader` accept these. Settings that you leave as `None` are 
 | `skip_rows` | `None` | how many lines to ignore at the top of the file. By default, title and comment lines above the table are found and skipped. Use `0` to keep them. |
 | `comment` | `None` | skip every line that starts with this text, such as `"#"`. By default, only comments above the table are skipped. |
 | `sheet` | `None` | the name of the only Excel sheet to read |
-| `table` | `None` | the name of the only SQL table to read, such as `"users"` or `"public.users"` |
+| `table` | `None` | the name of the only table to read from a SQL, JSON or XML file, such as `"users"` or `"public.users"` |
 | `max_rows` | `None` | the most rows to return, in each table |
 | `batch_size` | `10_000` | rows in each batch (`RowReader` only) |
 
@@ -371,7 +375,7 @@ Both `read` and `RowReader` accept these. Settings that you leave as `None` are 
 | `BLANK` | the row has no values | skips it |
 | `SHORT` | the row has too few values | fills the rest with `None` |
 | `LONG` | the row has too many values | moves them to `extra` |
-| `SKIPPED` | a title, a comment or `sep=;` stands above the table, a line starts with the `comment` option, or a part of a JSON, XML or SQL file has no rows or [would remove data](#sql) | skips it, and `fix` says what it was |
+| `SKIPPED` | a title, a comment or `sep=;` stands above the table, a line starts with the `comment` option, or a part of a JSON, XML or SQL file has no rows or [would remove data or change a name](#sql) | skips it, and `fix` says what it was |
 | `HEADER` | a column name is blank or repeated, or the whole header appears again in the file | gives the column a new name, or skips the repeated header |
 | `QUOTES` | a quote was never closed, there is text after a closing quote, or whole lines are in quotes like `"1,ali"` | keeps the quote or the text, or removes the quotes around the lines |
 | `HIDDEN` | a value or column name has characters that nobody can see, such as a zero-width space | removes them, and turns special spaces into normal ones |

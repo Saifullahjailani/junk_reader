@@ -49,7 +49,7 @@ fn make_source(
             quote,
             comment,
             sheet,
-            sql_table: table,
+            table,
             ..Default::default()
         },
     }

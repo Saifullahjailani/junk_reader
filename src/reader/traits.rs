@@ -11,8 +11,7 @@ pub trait Reader {
 /// A file can hold several tables. A new one starts with a record that belongs
 /// to it, and everything below except `settings` is about the table of the last record.
 pub trait Parser: Iterator<Item = Result<Record, ReadError>> + Send + Sync {
-    /// Can grow while the file is being read, but no column ever moves. A record
-    /// without values can come after a new name.
+    /// Can grow while the file is being read, but the first names never change.
     fn headers(&self) -> &[String];
     /// The line where the header was found.
     fn header_line(&self) -> usize;

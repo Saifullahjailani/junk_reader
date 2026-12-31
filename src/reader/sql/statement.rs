@@ -46,6 +46,15 @@ impl Name {
         Self(self.0[..kept].iter().chain(&new.0).cloned().collect())
     }
 
+    /// The same name with a number, like public.users_2
+    pub fn numbered(&self, number: usize) -> Self {
+        let mut name = self.clone();
+        if let Some((last, _)) = name.0.last_mut() {
+            *last = format!("{last}_{number}");
+        }
+        name
+    }
+
     /// True for the tables that a database keeps for itself.
     pub fn is_internal(&self) -> bool {
         self.0

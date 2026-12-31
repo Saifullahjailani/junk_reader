@@ -110,22 +110,6 @@ impl RowStream {
 }
 
 impl TableState {
-    /// SQL files can give a table or a column a new name.
-    fn rename(&mut self, name: Option<&str>, headers: &[String]) {
-        if let Some(name) = name
-            && name != self.name
-        {
-            self.name = name.to_string();
-        }
-        let names = self.names.iter_mut().zip(&mut self.original_names);
-        for ((name, original), header) in names.zip(headers) {
-            if original != header {
-                name.clone_from(header);
-                original.clone_from(header);
-            }
-        }
-    }
-
     /// Adds the columns that the parser found in the last record.
     fn add_new_columns(&mut self, headers: &[String]) {
         if headers.len() > self.names.len() {
@@ -166,9 +150,6 @@ impl Iterator for RowStream {
                 self.start_table();
             }
             let table = &mut self.tables[self.current];
-            if record.values.is_empty() {
-                table.rename(self.parser.table_name().as_deref(), self.parser.headers());
-            }
             if table.returned >= max {
                 continue; // only the tables after this one are needed
             }

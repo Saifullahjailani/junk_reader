@@ -873,13 +873,75 @@ def test_json_list_inside_an_object(tmp_path, indent):
     }
     result = read_json(tmp_path, json.dumps(data, indent=indent))
 
-    assert result.columns == ["id", "tags", "name"]
-    assert [row[0] for row in result.rows] == ["1", "2"]
-    assert result.settings == Settings("UTF-8", list_name="data.users")
+    assert result.tables[1].columns == ["id", "tags", "name"]
+    assert [row[0] for row in result.tables[1].rows] == ["1", "2"]
+    assert [(t.name, len(t.rows)) for t in result.tables] == [("links", 1), ("data.users", 2)]
+    assert result.settings == Settings("UTF-8", list_name="links")
     assert [(i.type, i.fix) for i in result.issues] == [
         ("SKIPPED", "skipped the values before the list"),
         ("SKIPPED", "skipped the values after the list"),
     ]
+
+
+def test_json_with_several_lists(tmp_path):
+    text = """{
+  "users": [{"id": 1, "orders": [{"id": 7}]}, {"id": 2}],
+  "empty": [], "note": null,
+  "shop": {"caf\\u00e9s": [{"no": 5}], "open": true, "users": [{"id": 3}]},
+  "users": [
+    {"id": 4, "city": "Kabul"}
+  ]
+}"""
+    result = read_json(tmp_path, text)
+
+    assert tables(result) == {
+        "users": (
+            ["id", "orders", "city"],
+            [["1", '[{"id": 7}]', None], ["2", None, None], ["4", None, "Kabul"]],
+        ),
+        "shop.cafés": (["no"], [["5"]]),
+        "shop.users": (["id"], [["3"]]),
+    }
+    assert [(i.type, i.line, i.fix) for i in result.issues] == [
+        ("SKIPPED", 4, "skipped the values between the lists")
+    ]
+
+    assert [t.name for t in read_json(tmp_path, text, table="cafés").tables] == ["shop.cafés"]
+    assert [t.name for t in read_json(tmp_path, text, table="users").tables] == ["users", "shop.users"]
+    only = read_json(tmp_path, text, table="shop.users")
+    assert (only.rows, only.settings.list_name) == ([["3"]], "shop.users")
+    with pytest.raises(ValueError, match="no table named x, only: users, shop.cafés, shop.users"):
+        read_json(tmp_path, text, table="x")
+
+    reader = junk_reader.RowReader(tmp_path / "users.json", batch_size=10)
+    assert [(reader.table, len(batch)) for batch in reader] == [
+        ("users", 2),
+        ("shop.cafés", 1),
+        ("shop.users", 1),
+        ("users", 1),
+    ]
+
+
+@pytest.mark.parametrize("indent", [None, 2])
+def test_a_later_json_list_is_found_in_a_large_file(tmp_path, indent):
+    # Only the start of a file is used to see how it is built.
+    users = [{"id": i, "name": "ali " * 10} for i in range(30_000)]
+    data = {"users": users, "pages": list(range(200_000)), "orders": [{"no": 1}, {"no": 2}]}
+    result = read_json(tmp_path, json.dumps(data, indent=indent))
+
+    assert [(t.name, len(t.rows)) for t in result.tables] == [("users", 30_000), ("orders", 2)]
+    assert [i.type for i in result.issues] == ["SKIPPED"]
+
+
+@pytest.mark.parametrize("end", ['{"id": 2, "tags": [1', '{"id": 2, "name": "x', '{"id": 2, "a": {"b": 1', '{"id": 2'])
+def test_a_cut_last_row_does_not_take_the_next_list(tmp_path, end):
+    orders = ", ".join(f'{{"no": {i}, "x": "y"}}' for i in range(3000))
+    result = read_json(
+        tmp_path, f'{{"a": {{"users": [{{"id": 1}}, {end}], "n": 5}}, "orders": [{orders}]}}'
+    )
+
+    assert [(t.name, len(t.rows)) for t in result.tables] == [("a.users", 2), ("orders", 3000)]
+    assert "BROKEN" in {i.type for i in result.issues}
 
 
 @pytest.mark.parametrize(
@@ -999,6 +1061,41 @@ def test_xml_rows(tmp_path):
         ["3", "<x>", None, None, None, None, '{"no": "5"}'],
     ]
     assert result.settings == Settings("UTF-8", list_name="users.user")
+    assert result.issues == []
+
+
+def test_xml_with_several_lists(tmp_path):
+    text = """<shop>
+  <page>1</page>
+  <users><user id="1"/><user id="2"><tag>a</tag><tag>b</tag></user></users>
+  <info><date>today</date></info>
+  <order><no>7</no></order>
+  <order><no>8</no></order>
+  <old><items><item><no>9</no></item></items></old>
+  <users><user id="3"/></users>
+</shop>"""
+    result = read_xml(tmp_path, text)
+
+    assert tables(result) == {
+        "shop.users.user": (["id", "tag"], [["1", None], ["2", '["a", "b"]'], ["3", None]]),
+        "shop.order": (["no"], [["7"], ["8"]]),
+        "shop.old.items.item": (["no"], [["9"]]),
+    }
+    assert [(i.type, i.line) for i in result.issues] == [("SKIPPED", 2), ("SKIPPED", 4)]
+    assert [t.name for t in read_xml(tmp_path, text, table="order").tables] == ["shop.order"]
+    with pytest.raises(ValueError, match="no table named orders, only: shop.users.user"):
+        read_xml(tmp_path, text, table="orders")
+
+
+def test_a_later_xml_list_is_found_in_a_large_file(tmp_path):
+    users = "".join(f"<user><id>{i}</id><note>{'ali ' * 10}</note></user>\n" for i in range(30_000))
+    orders = "<orders><order><no>1</no></order><order><no>2</no></order></orders>"
+    result = read_xml(tmp_path, f"<shop><users>{users}</users>{orders}</shop>")
+
+    assert [(t.name, len(t.rows)) for t in result.tables] == [
+        ("shop.users.user", 30_000),
+        ("shop.orders.order", 2),
+    ]
     assert result.issues == []
 
 
@@ -1526,8 +1623,11 @@ def test_batches_have_rows_of_one_table(tmp_path):
     ]
 
 
-def test_alter_table_adds_and_renames_columns(tmp_path):
-    text = """CREATE TABLE users (id int, name text);
+def test_new_names_are_reported_but_the_old_ones_stay(tmp_path):
+    result = read_sql(
+        tmp_path,
+        """-- MySQL dump 10.13
+CREATE TABLE users (id int, name text);
 ALTER TABLE users ADD COLUMN city text AFTER id, ADD CONSTRAINT x UNIQUE (id);
 INSERT INTO users VALUES (1, 'Kabul', 'ali');
 ALTER TABLE users RENAME COLUMN name TO full_name;
@@ -1536,31 +1636,72 @@ INSERT INTO users VALUES ('2020-01-01', 2, 'Herat', 'sara');
 INSERT INTO users (FULL_NAME, id) VALUES ('omar', 3);
 INSERT INTO users SET full_name = 'zia', id = 4;
 ALTER TABLE users RENAME TO people;
-INSERT INTO people (id) VALUES (5);
-ALTER TABLE people RENAME COLUMN id TO number;
-"""
-    result = read_sql(tmp_path, "-- MySQL dump 10.13\n" + text)
+INSERT INTO people (id, full_name) VALUES (5, 'noor');
+ALTER TABLE people CHANGE full_name label text;
+RENAME TABLE people TO persons;
+INSERT INTO persons (label, id) VALUES ('amir', 6);
+INSERT INTO users (name, id) VALUES ('old', 7);
+""",
+    )
 
     assert tables(result) == {
-        "people": (
-            ["number", "city", "full_name", "born"],
+        "users": (
+            ["id", "city", "name", "born"],
             [
                 ["1", "Kabul", "ali", None],
                 ["2", "Herat", "sara", "2020-01-01"],
                 ["3", None, "omar", None],
                 ["4", None, "zia", None],
-                ["5", None, None, None],
+                ["5", None, "noor", None],
+                ["6", None, "amir", None],
+                ["7", None, "old", None],
             ],
         )
     }
-    assert result.issues == []
+    column = "did not rename column name to {}, by design: new values still go to name"
+    table = "did not rename table users to {}, by design: new rows still go to users"
+    assert [(i.type, i.line, i.table, i.fix) for i in result.issues] == [
+        ("SKIPPED", 5, "users", column.format("full_name")),
+        ("SKIPPED", 10, "users", table.format("people")),
+        ("SKIPPED", 12, "users", column.format("label")),
+        ("SKIPPED", 13, "users", table.format("persons")),
+    ]
+    assert result.issues[1].before == "ALTER TABLE users RENAME TO people;"
 
     reader = junk_reader.RowReader(tmp_path / "dump.sql", batch_size=2)
-    assert sum(len(batch) for batch in reader) == 5
-    assert (reader.table, reader.columns) == (
-        "people",
-        ["number", "city", "full_name", "born"],
+    assert {(reader.table, len(batch)) for batch in reader} == {("users", 2), ("users", 1)}
+    assert reader.columns == ["id", "city", "name", "born"]
+
+
+@pytest.mark.parametrize("create", ["CREATE TABLE users (id int, name text);", ""])
+def test_a_rename_before_the_first_row_keeps_the_old_name(tmp_path, create):
+    result = read_sql(
+        tmp_path,
+        f"""{create}
+ALTER TABLE users RENAME COLUMN name TO label;
+EXEC sp_rename 'users', 'people';
+INSERT INTO people (id, label) VALUES (1, 'ali');
+INSERT INTO people (label, id) VALUES ('sara', 2);
+""",
     )
+
+    assert tables(result) == {"users": (["id", "name"], [["1", "ali"], ["2", "sara"]])}
+    assert [i.type for i in result.issues] == ["SKIPPED", "SKIPPED"]
+
+
+def test_tables_that_swap_their_names(tmp_path):
+    result = read_sql(
+        tmp_path,
+        """INSERT INTO a (x) VALUES (1);
+INSERT INTO b (y) VALUES (2);
+RENAME TABLE a TO tmp, b TO a, tmp TO b;
+INSERT INTO a (y) VALUES (3);
+INSERT INTO b (x) VALUES (4);
+""",
+    )
+
+    assert tables(result) == {"a": (["x"], [["1"], ["4"]]), "b": (["y"], [["2"], ["3"]])}
+    assert len(result.issues) == 3
 
 
 def test_statements_that_remove_data_are_only_reported(tmp_path):
@@ -1618,11 +1759,34 @@ CREATE TABLE b (id int);
 INSERT INTO b VALUES (3);
 DROP TABLE a;
 ALTER TABLE b RENAME TO a;
+INSERT INTO a VALUES (4);
 """,
     )
 
     assert tables(result) == {
-        "a": (["id", "name", "name_2"], [["1", "x", "ali"], ["2", None, "sara"]]),
-        "b": (["id"], [["3"]]),
+        "a": (["id", "name", "full_name"], [["1", "x", "ali"], ["2", None, "sara"]]),
+        "b": (["id"], [["3"], ["4"]]),
     }
-    assert len(result.issues) == 3
+    assert len(result.issues) == 4
+
+
+def test_a_new_table_or_column_can_take_a_name_that_is_still_used(tmp_path):
+    result = read_sql(
+        tmp_path,
+        """CREATE TABLE a (id int, name text);
+INSERT INTO a VALUES (1, 'ali');
+ALTER TABLE a RENAME COLUMN name TO old_name;
+ALTER TABLE a ADD name text;
+INSERT INTO a VALUES (2, 'sara', 'new');
+ALTER TABLE a RENAME TO a_old;
+CREATE TABLE a (no int);
+INSERT INTO a VALUES (5);
+INSERT INTO a_old (id, name, old_name) VALUES (3, 'x', 'y');
+""",
+    )
+
+    assert tables(result) == {
+        "a": (["id", "name", "name_2"], [["1", "ali", None], ["2", "sara", "new"], ["3", "y", "x"]]),
+        "a_2": (["no"], [["5"]]),
+    }
+    assert [i.type for i in result.issues] == ["SKIPPED", "HEADER", "SKIPPED", "HEADER"]

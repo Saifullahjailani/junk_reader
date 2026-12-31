@@ -1,8 +1,9 @@
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use super::element::{has_values, read_row, same_name};
 use super::lexer::{Lexer, Token};
-use super::rows::{RowTag, find_row_tag};
+use super::rows::{RowTag, Rows, find_more_rows, find_next_list, find_rows};
 use crate::primitives::{Issue, IssueType, Pointer, Record, Source};
 use crate::reader::columns::{Columns, skipped_record};
 use crate::reader::file_kind::Format;
@@ -11,23 +12,49 @@ use crate::reader::{Parser, ReadError};
 
 /// How much of the file is used to find the tag with the rows.
 const SEARCH_BYTES: usize = 1024 * 1024;
+/// How much is used to see if another tag holds rows too.
+const LOOK_BYTES: usize = 256 * 1024;
+/// How many tags are searched for more rows, so strange files stay fast.
+const MAX_LOOKS: usize = 1_000;
+/// The same for tags with one name.
+const MAX_LOOKS_PER_TAG: usize = 3;
 /// How much is read at once.
 const READ_BYTES: usize = 64 * 1024;
 /// After this much text, a tag is not closed but broken.
 const MAX_ROW_BYTES: usize = 64 * 1024 * 1024;
 
+/// A table that the user gets.
+struct Found {
+    name: Arc<str>,
+    columns: Columns,
+}
+
+/// A tag that holds rows, and the position of its table after the first row.
+struct Tag {
+    row: RowTag,
+    table: Option<usize>,
+}
+
 pub struct XmlParser {
-    table: Arc<str>,
+    file: Arc<str>,
     input: TextReader,
     /// Text that was read from the file. Everything before `pos` is done.
     text: String,
     pos: usize,
     line: usize, // the line at `pos`
     finished: bool,
-    row: RowTag,
+    tags: Vec<Tag>,
+    /// The tags around all lists, when there are several.
+    around: Vec<String>,
+    /// How often a tag was searched for rows.
+    looks: HashMap<String, usize>,
     /// The tags around the rows that are open now.
     open: Vec<String>,
-    columns: Columns,
+    tables: Vec<Found>,
+    /// The table of the last record.
+    current: usize,
+    /// Records from before the first row.
+    ready: VecDeque<Record>,
     header_issues: Vec<Issue>,
     issues: Vec<Issue>, // for the next record
 }
@@ -38,16 +65,33 @@ struct End {
     broken: bool,
 }
 
+enum Step {
+    /// The next thing is a row of this tag.
+    Row(usize),
+    Skipped(Record),
+}
+
+fn table_name(row: &RowTag) -> String {
+    let mut names = row.parents.clone();
+    names.push(row.name.clone());
+    names.join(".")
+}
+
 /// What stands at `pos`.
 enum Next {
-    Row,
+    /// A row of this tag.
+    Row(usize),
     /// A tag around the rows.
     Parent {
         name: String,
         has_values: bool,
     },
-    /// A tag that is not a part of any row.
-    Other,
+    /// Another tag, which can have rows inside or next to it.
+    Other {
+        name: String,
+        closed: bool,
+        has_attributes: bool,
+    },
     Close(String),
     Text,
     Nothing,
@@ -68,13 +112,10 @@ impl XmlParser {
         }
 
         let sample = input.peek_bytes(SEARCH_BYTES)?.join("\n");
-        let row = match find_row_tag(&sample) {
-            Some(row) => row,
-            None if sample.trim().is_empty() => RowTag {
-                parents: Vec::new(),
-                name: String::new(),
-                nested: false,
-            },
+        let (tags, around) = match find_rows(&sample) {
+            Some(Rows::Tag(row)) => (vec![Tag { row, table: None }], Vec::new()),
+            Some(Rows::Lists(around)) => (Vec::new(), around),
+            None if sample.trim().is_empty() => (Vec::new(), Vec::new()),
             None => {
                 return Err(ReadError::NotATable {
                     kind: "a text file without tags",
@@ -84,19 +125,54 @@ impl XmlParser {
             }
         };
 
-        let table: Arc<str> = source.table.as_str().into();
-        Ok(Self {
-            header_issues: input.guess_issue(&table).into_iter().collect(),
+        let file: Arc<str> = source.table.as_str().into();
+        let mut parser = Self {
+            header_issues: input.guess_issue(&file).into_iter().collect(),
             line: input.line() + 1,
-            table,
+            file,
             input,
             text: String::new(),
             pos: 0,
             finished: false,
-            row,
+            tags,
+            around,
+            looks: HashMap::new(),
             open: Vec::new(),
-            columns: Columns::default(),
+            tables: Vec::new(),
+            current: 0,
+            ready: VecDeque::new(),
             issues: Vec::new(),
+        };
+
+        // The name of the first table is needed now.
+        while let Some(step) = parser.step()? {
+            match step {
+                Step::Skipped(record) => parser.ready.push_back(record),
+                Step::Row(tag) => {
+                    parser.find_table(tag);
+                    break;
+                }
+            }
+        }
+        if parser.tables.is_empty() {
+            let name = parser.tags.first().map(|tag| table_name(&tag.row).into());
+            parser.tables.push(Found {
+                name: name.unwrap_or_else(|| parser.file.clone()),
+                columns: Columns::default(),
+            });
+        }
+        Ok(parser)
+    }
+
+    /// Finds the table of a tag, or adds it.
+    fn find_table(&mut self, tag: usize) -> usize {
+        let tag = &mut self.tags[tag];
+        *tag.table.get_or_insert_with(|| {
+            self.tables.push(Found {
+                name: table_name(&tag.row).into(),
+                columns: Columns::default(),
+            });
+            self.tables.len() - 1
         })
     }
 
@@ -110,8 +186,7 @@ impl XmlParser {
         while self.text.len() < wanted && !self.finished {
             match self.input.next_line().transpose()? {
                 Some(line) => {
-                    self.issues
-                        .extend(self.input.line_issue(&self.table, &line));
+                    self.issues.extend(self.input.line_issue(&self.file, &line));
                     self.text.push_str(&line.text);
                     if self.input.line_ended() {
                         self.text.push('\n');
@@ -129,7 +204,7 @@ impl XmlParser {
     }
 
     fn ptr(&self) -> Pointer {
-        Pointer::new(self.table.clone(), self.line)
+        Pointer::new(self.file.clone(), self.line)
     }
 
     /// Moves forward, and counts the lines.
@@ -139,8 +214,9 @@ impl XmlParser {
         self.pos += bytes;
     }
 
-    /// Finds the end of the tag at `pos`, with everything inside it.
-    fn find_end(&mut self) -> Result<End, ReadError> {
+    /// Finds the end of the tag at `pos`, with everything inside it. `tag` is
+    /// given for a row.
+    fn find_end(&mut self, tag: Option<usize>) -> Result<End, ReadError> {
         let mut at = 0;
         let mut broken = false;
         let mut open: Vec<(usize, usize)> = Vec::new(); // the names, as places in the text
@@ -162,10 +238,12 @@ impl XmlParser {
             at = lexer.pos();
             match token {
                 Token::Open { name, closed, .. } => {
-                    if start > 0 && name == self.row.name {
+                    if start > 0
+                        && let Some(row) = self.row_named(name, tag)
+                    {
                         // Rows are never inside each other in this file, so the
                         // closing tag is missing.
-                        if open.len() == 1 && !self.row.nested {
+                        if open.len() == 1 && !row.nested {
                             return Ok(End {
                                 length: start,
                                 broken: true,
@@ -184,13 +262,14 @@ impl XmlParser {
                         open.truncate(index);
                     } else if self.open.iter().any(|parent| same_name(parent, name)) {
                         // </users> before </user>
+                        let length = next_row.unwrap_or_else(|| self.cut_row(start, tag));
                         return Ok(End {
-                            length: next_row.unwrap_or(start),
+                            length,
                             broken: true,
                         });
                     } else {
                         broken = true;
-                        if open.len() == 1 && name == self.row.name {
+                        if open.len() == 1 && self.row_named(name, tag).is_some() {
                             open.clear(); // <usr>...</user>
                         }
                     }
@@ -205,10 +284,72 @@ impl XmlParser {
 
         // The file ended first. A row that was never closed must not hide the
         // rows after it.
+        let length = self.text.len() - self.pos;
         Ok(End {
-            length: next_row.unwrap_or(self.text.len() - self.pos),
+            length: next_row.unwrap_or_else(|| self.cut_row(length, tag)),
             broken: true,
         })
+    }
+
+    /// The last row of a list was never closed, so it can hold the next list.
+    /// Gives the length without that list.
+    fn cut_row(&self, length: usize, tag: Option<usize>) -> usize {
+        let table = tag.and_then(|tag| self.tags[tag].table);
+        let columns = table.map(|table| self.tables[table].columns.names());
+        let Some(columns) = columns.filter(|columns| !columns.is_empty()) else {
+            return length; // the first row, so this can be one of its values
+        };
+        let row = &self.text[self.pos..self.pos + length];
+        let is_column = |name: &str| columns.iter().any(|column| column == name);
+        find_next_list(row, is_column).unwrap_or(length)
+    }
+
+    /// The row with this name at this place in the file. Inside a row, only
+    /// another row of the same list counts.
+    fn row_named(&self, name: &str, tag: Option<usize>) -> Option<&RowTag> {
+        let tags = match tag {
+            Some(tag) => &self.tags[tag..=tag],
+            None => &self.tags[..],
+        };
+        let mut rows = tags.iter().map(|tag| &tag.row);
+        rows.find(|row| row.name == name && row.parents == self.open)
+    }
+
+    /// True for a tag around rows.
+    fn is_parent(&self, name: &str) -> bool {
+        let depth = self.open.len();
+        let mut paths = self.tags.iter().map(|tag| &tag.row.parents);
+        let fits = |path: &Vec<String>| {
+            path.get(depth).is_some_and(|parent| parent == name) && path[..depth] == self.open
+        };
+        paths.any(fits) || fits(&self.around)
+    }
+
+    /// Searches a tag for rows that are not known yet. True when it has some.
+    fn find_more(&mut self, name: &str) -> Result<bool, ReadError> {
+        let mut path = self.open.join(".");
+        path.push('.');
+        path.push_str(name);
+        if self.looks.values().sum::<usize>() >= MAX_LOOKS {
+            return Ok(false);
+        }
+        let looks = self.looks.entry(path).or_default();
+        *looks += 1;
+        if *looks > MAX_LOOKS_PER_TAG {
+            return Ok(false);
+        }
+
+        while !self.at_end() && self.text.len() - self.pos < LOOK_BYTES {
+            self.fill()?;
+        }
+        let rest = &self.text[self.pos..];
+        let sample = &rest[..rest.floor_char_boundary(LOOK_BYTES)];
+        let is_row = |name: &str| self.row_named(name, None).is_some();
+        let Some(row) = find_more_rows(sample, &self.open, is_row) else {
+            return Ok(false);
+        };
+        self.tags.push(Tag { row, table: None });
+        Ok(true)
     }
 
     fn look(&self) -> Option<(Next, usize)> {
@@ -220,16 +361,20 @@ impl XmlParser {
                 attributes,
                 closed,
             } => {
-                let depth = self.open.len();
-                if depth == self.row.parents.len() && name == self.row.name {
-                    Next::Row
-                } else if !closed && self.row.parents.get(depth).is_some_and(|p| p == name) {
+                let is_row = |tag: &Tag| tag.row.name == name && tag.row.parents == self.open;
+                if let Some(tag) = self.tags.iter().position(is_row) {
+                    Next::Row(tag)
+                } else if !closed && self.is_parent(name) {
                     Next::Parent {
                         name: name.to_string(),
                         has_values: has_values(attributes),
                     }
                 } else {
-                    Next::Other
+                    Next::Other {
+                        name: name.to_string(),
+                        closed,
+                        has_attributes: !attributes.trim().is_empty(),
+                    }
                 }
             }
             Token::Close(name) => Next::Close(name.to_string()),
@@ -244,46 +389,91 @@ impl XmlParser {
 
     /// Reads until the next record. `None` at the end of the file.
     fn next_record(&mut self) -> Result<Option<Record>, ReadError> {
+        if let Some(record) = self.ready.pop_front() {
+            return Ok(Some(record));
+        }
+        Ok(match self.step()? {
+            Some(Step::Row(tag)) => Some(self.read_row(tag)?),
+            Some(Step::Skipped(record)) => Some(record),
+            None => None,
+        })
+    }
+
+    /// Goes to the next row, or skips something else.
+    fn step(&mut self) -> Result<Option<Step>, ReadError> {
         loop {
             let Some((next, length)) = self.look() else {
                 if self.finished {
                     let issues = std::mem::take(&mut self.issues);
                     let ptr = self.ptr();
-                    return Ok((!issues.is_empty()).then(|| skipped_record(ptr, issues)));
+                    return Ok(
+                        (!issues.is_empty()).then(|| Step::Skipped(skipped_record(ptr, issues)))
+                    );
                 }
                 self.fill()?;
                 continue;
             };
 
             match next {
-                Next::Row => return self.read_row().map(Some),
+                Next::Row(tag) => return Ok(Some(Step::Row(tag))),
                 Next::Nothing => self.advance(length),
                 Next::Parent { name, has_values } => {
                     self.open.push(name);
                     if has_values {
-                        return Ok(Some(
-                            self.skip(length, "skipped the values around the rows"),
-                        ));
+                        let fix = "skipped the values around the rows";
+                        return Ok(Some(Step::Skipped(self.skip(length, fix))));
                     }
                     self.advance(length);
                 }
                 Next::Close(name) => {
                     let found = self.open.iter().rposition(|open| same_name(open, &name));
                     let Some(index) = found else {
-                        return Ok(Some(self.skip(length, "skipped an extra closing tag")));
+                        return Ok(Some(Step::Skipped(
+                            self.skip(length, "skipped an extra closing tag"),
+                        )));
                     };
                     self.open.truncate(index);
                     self.advance(length);
                 }
-                Next::Text => return Ok(Some(self.skip(length, "skipped text outside the rows"))),
-                Next::Other => {
-                    let end = self.find_end()?;
+                Next::Text => {
+                    let fix = "skipped text outside the rows";
+                    return Ok(Some(Step::Skipped(self.skip(length, fix))));
+                }
+                Next::Other {
+                    name,
+                    closed,
+                    has_attributes,
+                } => {
+                    // Only a value, like <page>1</page>, holds no rows.
+                    let has_parts = has_attributes || !closed && self.has_tags(length)?;
+                    if has_parts && self.find_more(&name)? {
+                        continue;
+                    }
+                    let end = self.find_end(None)?;
                     let (pairs, _) = read_row(&self.text[self.pos..self.pos + end.length]);
                     if end.broken || pairs.iter().any(|(_, value)| !value.trim().is_empty()) {
                         let fix = "skipped the values around the rows";
-                        return Ok(Some(self.skip(end.length, fix)));
+                        return Ok(Some(Step::Skipped(self.skip(end.length, fix))));
                     }
                     self.advance(end.length);
+                }
+            }
+        }
+    }
+
+    /// True when another tag is opened before this one is closed.
+    fn has_tags(&mut self, start: usize) -> Result<bool, ReadError> {
+        let mut at = start;
+        loop {
+            let at_end = self.at_end();
+            let mut lexer = Lexer::new(&self.text[self.pos..], at, at_end);
+            match lexer.next() {
+                Some(Token::Open { .. }) => return Ok(true),
+                Some(Token::Close(_)) => return Ok(false),
+                Some(_) => at = lexer.pos(),
+                None if at_end => return Ok(false),
+                None => {
+                    self.fill()?;
                 }
             }
         }
@@ -304,9 +494,11 @@ impl XmlParser {
         skipped_record(ptr, issues)
     }
 
-    fn read_row(&mut self) -> Result<Record, ReadError> {
-        let end = self.find_end()?;
-        let ptr = self.ptr();
+    fn read_row(&mut self, tag: usize) -> Result<Record, ReadError> {
+        let end = self.find_end(Some(tag))?;
+        self.current = self.find_table(tag);
+        let table = &mut self.tables[self.current];
+        let ptr = Pointer::new(table.name.clone(), self.line);
         let raw = self.text[self.pos..self.pos + end.length].trim_end();
         let (pairs, fixes) = read_row(raw);
 
@@ -315,7 +507,7 @@ impl XmlParser {
             let fix = fixes.join(", ");
             issues.push(Issue::new(IssueType::BROKEN, ptr.clone(), fix, raw));
         }
-        let record = self.columns.record(pairs, raw, ptr, issues);
+        let record = table.columns.record(pairs, raw, ptr, issues);
         self.advance(end.length);
         Ok(record)
     }
@@ -350,7 +542,7 @@ fn encoding_in_file(source: &Source) -> Result<Option<String>, ReadError> {
 impl Parser for XmlParser {
     /// Grows while the file is being read.
     fn headers(&self) -> &[String] {
-        self.columns.names()
+        self.tables[self.current].columns.names()
     }
 
     fn header_line(&self) -> usize {
@@ -358,15 +550,28 @@ impl Parser for XmlParser {
     }
 
     fn header_issues(&self) -> &[Issue] {
-        &self.header_issues
+        match self.current {
+            0 => &self.header_issues,
+            _ => &[],
+        }
+    }
+
+    fn table(&self) -> usize {
+        self.current
+    }
+
+    fn table_name(&self) -> Option<Arc<str>> {
+        Some(self.tables[self.current].name.clone())
+    }
+
+    fn more_tables(&self) -> bool {
+        true
     }
 
     fn settings(&self) -> Vec<(&'static str, String)> {
-        let mut names: Vec<&str> = self.row.parents.iter().map(String::as_str).collect();
-        names.push(&self.row.name);
         vec![
             ("encoding", self.input.encoding().to_string()),
-            ("list_name", names.join(".")),
+            ("list_name", self.tables[0].name.to_string()),
         ]
     }
 }

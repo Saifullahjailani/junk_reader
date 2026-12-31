@@ -46,6 +46,30 @@ impl Balance {
         None
     }
 
+    /// The same, but { must end with } and [ with ]
+    pub fn matching_end(text: &str) -> Option<usize> {
+        let mut balance = Self::new(text);
+        let mut open = Vec::new();
+        for (index, byte) in text.bytes().enumerate() {
+            let in_text = balance.quote != 0;
+            balance.step(byte);
+            if balance.confused {
+                return None;
+            }
+            match byte {
+                _ if in_text => {}
+                b'{' => open.push(b'}'),
+                b'[' => open.push(b']'),
+                b'}' | b']' if open.pop() != Some(byte) => return None,
+                _ => {}
+            }
+            if open.is_empty() {
+                return Some(index + 1);
+            }
+        }
+        None
+    }
+
     /// True after text like "ali"x, where a quote is missing or too much.
     pub fn is_confused(&self) -> bool {
         self.confused

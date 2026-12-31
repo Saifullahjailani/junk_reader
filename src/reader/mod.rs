@@ -4,6 +4,7 @@ mod error;
 mod excel;
 mod file_kind;
 mod jsonl;
+mod one_table;
 mod sql;
 mod text;
 mod traits;

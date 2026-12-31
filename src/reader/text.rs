@@ -229,23 +229,6 @@ impl TextReader {
         Ok(self.pending.iter().map(|line| line.text.as_str()).collect())
     }
 
-    /// Removes the start of the lines that `peek_bytes` gave. Every line
-    /// counts one byte more than its text, for the line break.
-    pub fn skip_bytes(&mut self, mut bytes: usize) {
-        while let Some(line) = self.pending.front_mut() {
-            if bytes <= line.text.len() {
-                line.text.drain(..bytes);
-                // The rest is only a piece of its line.
-                self.line += usize::from(line.new_line);
-                line.new_line = false;
-                return;
-            }
-            bytes -= line.text.len() + 1;
-            self.line += usize::from(line.new_line);
-            self.pending.pop_front();
-        }
-    }
-
     /// Reads one line from the file. Gives `None` at the end.
     fn read_line(&mut self) -> io::Result<Option<Line>> {
         let mut bytes = Vec::new();

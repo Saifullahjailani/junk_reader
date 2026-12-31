@@ -175,6 +175,10 @@ pub struct SqlParser {
     /// The table of the last record.
     current: usize,
     schemas: Vec<Schema>,
+    /// Renamed tables: the name in the next statements, and the one that stays.
+    renamed: Vec<(Name, Name)>,
+    /// Names that a table had before. A new table can take them.
+    left: Vec<Name>,
     /// Tables with rows that the user did not ask for.
     others: Vec<Name>,
 
@@ -208,12 +212,14 @@ impl SqlParser {
             dialect: Dialect::detect(&sample),
             state: State::Outside,
             target: Target::default(),
-            asked: options.sql_table.as_deref().map(Name::from_option),
+            asked: options.table.as_deref().map(Name::from_option),
             tables: Vec::new(),
             changed: VecDeque::new(),
             current: 0,
 
             schemas: Vec::new(),
+            renamed: Vec::new(),
+            left: Vec::new(),
             others: Vec::new(),
             issues: Vec::new(),
         };
@@ -250,6 +256,12 @@ impl SqlParser {
         }
     }
 
+    /// The name that a table keeps, even if the file gave it a new one.
+    fn old_name(&self, name: &Name) -> Name {
+        let renamed = self.renamed.iter().find(|(new, _)| new.same(name));
+        renamed.map_or(name, |(_, old)| old).clone()
+    }
+
     fn is_asked(&self, table: &Name) -> bool {
         self.asked.as_ref().is_none_or(|asked| asked.same(table))
     }
@@ -263,6 +275,7 @@ impl SqlParser {
         // Adding the columns now keeps them in the order of the table.
         let mut columns = Columns::default();
         let schema = self.schemas.iter().find(|s| s.table.same(&name));
+        let schema = schema.filter(|schema| !schema.partial);
         let names = schema.map_or(keys, |schema| &schema.columns).iter();
         let pairs = names.map(|name| (Cow::Borrowed(name.as_str()), Cow::Borrowed("")));
         columns.place(pairs.collect());
@@ -281,7 +294,7 @@ impl SqlParser {
     fn find_empty_table(&mut self) -> bool {
         let is_new = |schema: &&Schema| {
             let known = |table: &Found| table.name.same(&schema.table);
-            self.is_asked(&schema.table) && !self.tables.iter().any(known)
+            !schema.partial && self.is_asked(&schema.table) && !self.tables.iter().any(known)
         };
         let Some(name) = self.schemas.iter().find(is_new).map(|s| s.table.clone()) else {
             return false;
@@ -470,7 +483,29 @@ impl SqlParser {
     }
 
     /// Keeps the columns of a new table. The same table can be made twice.
-    fn add_schema(&mut self, schema: Schema) {
+    fn add_schema(&mut self, mut schema: Schema) {
+        let written = schema.table.clone();
+        let left = self.left.iter().position(|left| left.same(&written));
+        schema.table = self.old_name(&written);
+        if let Some(left) = left
+            && !self.renamed.iter().any(|(new, _)| new.same(&written))
+        {
+            // The renamed table keeps this name, so the new one needs another.
+            self.left.remove(left);
+            let is_taken = |name: &Name| {
+                self.tables.iter().any(|table| table.name.same(name))
+                    || self.schemas.iter().any(|schema| schema.table.same(name))
+            };
+            let mut names = (2..).map(|number| written.numbered(number));
+            schema.table = names.find(|name| !is_taken(name)).unwrap_or_default();
+            if self.is_asked(&schema.table) {
+                let new = &schema.table;
+                let fix =
+                    format!("named this table {new}, because a renamed table is still {written}");
+                self.report(None, IssueType::HEADER, fix);
+            }
+            self.renamed.push((written, schema.table.clone()));
+        }
         let old = self
             .schemas
             .iter()
@@ -515,6 +550,7 @@ impl SqlParser {
             }
             Effect::Rows(what, tables) => {
                 for name in tables {
+                    let name = self.old_name(&name);
                     let found = self.tables.iter().position(|table| table.name.same(&name));
                     let is_known = self.others.iter().any(|other| other.same(&name))
                         || self.schemas.iter().any(|schema| schema.table.same(&name))
@@ -538,20 +574,50 @@ impl SqlParser {
     }
 
     fn not_applied(&mut self, table: Option<usize>, what: &str) {
+        let fix = format!("did not apply {what}, by design, so no data is lost");
+        self.report(table, IssueType::SKIPPED, fix);
+    }
+
+    /// Reports the statement that starts here.
+    fn report(&mut self, table: Option<usize>, issue_type: IssueType, fix: String) {
         let name = table.map_or(&self.file, |table| &self.tables[table].text);
         let ptr = Pointer::new(name.clone(), self.line);
         let line = self.rest().lines().next().unwrap_or_default().trim_end();
-        let fix = format!("did not apply {what}, by design, so no data is lost");
-        self.issues
-            .push(Issue::new(IssueType::SKIPPED, ptr, fix, line));
+        self.issues.push(Issue::new(issue_type, ptr, fix, line));
+    }
+
+    /// The next statements use the new name, but the rows still go to the old one.
+    fn rename_table(&mut self, name: &Name, new: &Name) {
+        let old = self.old_name(name);
+        let new = name.renamed(new);
+        if new == *name {
+            return;
+        }
+        self.renamed
+            .retain(|(now, _)| !now.same(name) && !now.same(&new));
+        self.left.retain(|left| !left.same(&new));
+        self.left.push(name.clone());
+        self.renamed.push((new.clone(), old.clone()));
+        self.target = Target::default(); // the next INSERT can mean another table
+
+        if self.is_asked(&old) {
+            let found = self.tables.iter().position(|table| table.name.same(&old));
+            let fix = format!(
+                "did not rename table {old} to {new}, by design: new rows still go to {old}"
+            );
+            self.report(found, IssueType::SKIPPED, fix);
+        }
     }
 
     fn change_table(&mut self, name: &Name, change: Change) {
-        let found = self.tables.iter().position(|table| table.name.same(name));
-        if found.is_none() && !self.is_asked(name) {
-            self.rename_other(name, &change);
+        if let Change::RenameTable(new) = &change {
+            return self.rename_table(name, new);
+        }
+        let name = &self.old_name(name);
+        if !self.is_asked(name) {
             return;
         }
+        let found = self.tables.iter().position(|table| table.name.same(name));
         let known = self
             .schemas
             .iter()
@@ -566,49 +632,42 @@ impl SqlParser {
                     .push(Schema::new(table.name.clone(), columns, false, false));
                 self.schemas.len() - 1
             }
-            (None, None) => return, // nothing is known about this table
+            (None, None) => {
+                let mut schema = Schema::new(name.clone(), Vec::new(), false, false);
+                schema.partial = true;
+                self.schemas.push(schema);
+                self.schemas.len() - 1
+            }
         };
 
         self.target = Target::default(); // the next INSERT can mean other columns
         let schema = &mut self.schemas[schema];
         match change {
-            Change::Add(column, place) => {
-                schema.add(&column, place.as_ref());
-                if let (Some(found), Some(column)) = (found, schema.column(&column)) {
+            Change::Add(_, _) if schema.partial => {}
+            Change::Add(name, place) => {
+                schema.add(&name, place.as_ref());
+                let column = schema.column(&name).unwrap_or(&name).to_string();
+                if let Some(found) = found {
                     let columns = &mut self.tables[found].columns;
-                    let column = same_column(columns, &[], column);
-                    columns.add(&column);
+                    columns.add(&same_column(columns, &[], &column));
+                }
+                if column.to_lowercase() != name.to_lowercase() {
+                    let fix = format!(
+                        "named this column {column}, because a renamed column is still {name}"
+                    );
+                    self.report(found, IssueType::HEADER, fix);
                 }
             }
             Change::Rename(from, to) => {
-                let taken = found.map_or(&[][..], |found| self.tables[found].columns.names());
-                let names = schema.rename(&from, &to, taken);
-                if let (Some(found), Some((old, new))) = (found, names) {
-                    self.tables[found].columns.rename(&old, &new);
+                if let Some(old) = schema.rename(&from, &to) {
+                    let fix = format!(
+                        "did not rename column {old} to {to}, by design: new values still go to {old}"
+                    );
+                    self.report(found, IssueType::SKIPPED, fix);
                 }
             }
             Change::Move(column, place) => schema.move_column(&column, &place),
-            Change::RenameTable(new) => {
-                let new = schema.table.renamed(&new);
-                let is_other = |other: &Name| other.same(&new) && !other.same(name);
-                let is_taken = self.tables.iter().any(|table| is_other(&table.name));
-                if is_taken {
-                    // The old table was dropped, but its rows are kept.
-                    let what = format!("the new name {new}, which another table has");
-                    self.not_applied(found, &what);
-                    return;
-                }
-                self.schemas.retain(|schema| !is_other(&schema.table));
-                for schema in &mut self.schemas {
-                    if schema.table.same(name) {
-                        schema.table = new.clone();
-                    }
-                }
-                if let Some(found) = found {
-                    self.tables[found].text = new.to_string().into();
-                    self.tables[found].name = new;
-                }
-            }
+            Change::RenameTable(_) => {} // done above
             Change::DropColumn(column) => {
                 schema.forget(&column);
                 self.not_applied(found, &format!("DROP COLUMN {column}"));
@@ -620,24 +679,6 @@ impl SqlParser {
             }
         }
         self.changed.extend(found);
-    }
-
-    /// A table that was not read can get the name that the user asked for.
-    fn rename_other(&mut self, name: &Name, change: &Change) {
-        let Change::RenameTable(new) = change else {
-            return;
-        };
-        let new = name.renamed(new);
-        let has_rows = self.others.iter().any(|other| other.same(name));
-        for schema in &mut self.schemas {
-            if schema.table.same(name) {
-                schema.table = new.clone();
-            }
-        }
-        if has_rows && self.is_asked(&new) {
-            let fix = format!("did not read the rows before the table {name} got this name");
-            self.issue(IssueType::SKIPPED, &fix, "");
-        }
     }
 
     fn start_insert(&mut self) -> Result<(), ReadError> {
@@ -657,7 +698,7 @@ impl SqlParser {
     }
 
     fn start_rows(&mut self, head: Option<Head>, first: State) -> Result<(), ReadError> {
-        let Some(head) = head else {
+        let Some(mut head) = head else {
             let left = self.rest().len(); // the file was cut here
             self.advance(left);
             return Ok(());
@@ -667,8 +708,8 @@ impl SqlParser {
             return Ok(());
         }
 
-        let is_found = |table: &Found| table.name.same(&head.table);
-        let wanted = self.is_asked(&head.table) || self.tables.iter().any(is_found);
+        head.table = self.old_name(&head.table);
+        let wanted = self.is_asked(&head.table);
         if head.content == Content::Elsewhere {
             if wanted {
                 let fix = "skipped a statement without its rows";
@@ -684,31 +725,34 @@ impl SqlParser {
             let fix = "ignored the broken column names of a statement";
             self.issue(IssueType::BROKEN, fix, &before);
         }
-        let table = wanted.then(|| self.find_table(head.table.clone(), &head.columns));
+        // The names that the columns have in the result.
+        let schema = self
+            .schemas
+            .iter()
+            .find(|schema| schema.table.same(&head.table));
+        let schema = schema.filter(|schema| schema.changed);
+        let renamed = schema.map_or(Vec::new(), |schema| schema.now.clone());
+        let is_full = schema.is_some_and(|schema| !schema.partial);
+        let old_names = |columns: &Columns| -> Vec<String> {
+            let names = head.columns.iter();
+            names
+                .map(|key| same_column(columns, &renamed, key))
+                .collect()
+        };
+        let first_names = old_names(&Columns::default());
+
+        let table = wanted.then(|| self.find_table(head.table.clone(), &first_names));
         if !wanted && !self.others.iter().any(|other| other.same(&head.table)) {
-            self.others.push(head.table);
+            self.others.push(head.table.clone());
         }
 
-        let schema = self.schemas.iter().find(|schema| {
-            let table = table.map(|table| &self.tables[table].name);
-            schema.changed && table.is_some_and(|table| schema.table.same(table))
-        });
-        let renamed = schema.map_or(Vec::new(), |schema| schema.now.clone());
-        let keys = match (table, schema) {
-            (None, _) => Vec::new(),
+        let keys = match table {
+            None => Vec::new(),
             // The order of the columns is not the one that the user gets.
-            (Some(_), Some(schema)) if head.columns.is_empty() => schema
-                .now
-                .iter()
-                .map(|(_, column)| column.clone())
-                .collect(),
-            (Some(table), _) => {
-                let columns = &self.tables[table].columns;
-                let names = head.columns.iter();
-                names
-                    .map(|key| same_column(columns, &renamed, key))
-                    .collect()
+            Some(_) if is_full && head.columns.is_empty() => {
+                renamed.iter().map(|(_, column)| column.clone()).collect()
             }
+            Some(table) => old_names(&self.tables[table].columns),
         };
         self.target = Target {
             head: match head.content {

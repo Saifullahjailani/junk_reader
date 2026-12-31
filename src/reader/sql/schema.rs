@@ -14,6 +14,8 @@ pub struct Schema {
     pub changed: bool,
     /// The bracket after the columns was not found.
     pub broken: bool,
+    /// There was no CREATE TABLE and no row, so not all columns are known.
+    pub partial: bool,
     /// CREATE TABLE IF NOT EXISTS
     pub if_missing: bool,
 }
@@ -40,6 +42,7 @@ impl Schema {
             now: columns.iter().map(|c| (c.clone(), c.clone())).collect(),
             columns,
             changed: false,
+            partial: false,
             broken,
             if_missing,
         }
@@ -68,9 +71,13 @@ impl Schema {
             return;
         }
         let index = self.index_of(place);
-        let old = self.columns.iter().find(|column| same(column, name));
-        let column = old.map_or(name, String::as_str).to_string();
-        if old.is_none() {
+        let in_use = |column: &String| self.now.iter().any(|(_, used)| used == column);
+        let mut old = self.columns.iter().filter(|column| same(column, name));
+        let old = old.find(|column| !in_use(column)).cloned();
+        let is_new = old.is_none();
+        // A renamed column keeps its name, so the new one can need another.
+        let column = old.unwrap_or_else(|| free_name(name, &self.columns));
+        if is_new {
             // Next to the same column as in the database.
             let next = self.now.get(index).map(|(_, column)| column);
             let next = next.and_then(|next| self.columns.iter().position(|c| c == next));
@@ -81,27 +88,16 @@ impl Schema {
         self.changed = true;
     }
 
-    /// Gives the old and the new name of the column that the user gets.
-    /// `taken` are the names that the new one cannot have.
-    pub fn rename(&mut self, from: &str, to: &str, taken: &[String]) -> Option<(String, String)> {
-        let index = self.find(from)?;
-        let old = self.now[index].1.clone();
-        let is_other = |name: &&String| **name != old;
-        let taken: Vec<String> = self
-            .columns
-            .iter()
-            .chain(taken)
-            .filter(is_other)
-            .cloned()
-            .collect();
-        let new = free_name(to, &taken);
-
-        for column in self.columns.iter_mut().filter(|column| **column == old) {
-            column.clone_from(&new);
+    /// The next statements use a new name, but the user still gets the old one.
+    /// Gives the old one, or `None` when there is no such column.
+    pub fn rename(&mut self, from: &str, to: &str) -> Option<String> {
+        if self.partial && self.find(from).is_none() {
+            self.now.push((from.to_string(), from.to_string()));
         }
-        self.now[index] = (to.to_string(), new.clone());
+        let index = self.find(from)?;
+        self.now[index].0 = to.to_string();
         self.changed = true;
-        Some((old, new))
+        Some(self.now[index].1.clone())
     }
 
     pub fn move_column(&mut self, name: &str, place: &Place) {

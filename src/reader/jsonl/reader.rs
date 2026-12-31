@@ -1,6 +1,7 @@
 use super::parser::JsonlParser;
 use crate::primitives::Source;
 use crate::reader::file_kind::Format;
+use crate::reader::one_table::OneTable;
 use crate::reader::{Parser, ReadError, Reader};
 
 pub struct JsonlReader;
@@ -15,7 +16,7 @@ impl Reader for JsonlReader {
     }
 }
 
-/// Works like `JsonlReader`, but the rows can also be inside a wrapper object.
+/// Works like `JsonlReader`, but the rows can also be in lists inside another object.
 pub struct JsonReader;
 
 impl Reader for JsonReader {
@@ -24,6 +25,10 @@ impl Reader for JsonReader {
     }
 
     fn open(&self, source: &Source) -> Result<Box<dyn Parser>, ReadError> {
-        Ok(Box::new(JsonlParser::open(source, Format::Json)?))
+        let parser = JsonlParser::open(source, Format::Json)?;
+        Ok(match &source.options.table {
+            Some(table) => Box::new(OneTable::open(parser, table)?),
+            None => Box::new(parser),
+        })
     }
 }

@@ -49,72 +49,46 @@ jobs:
       # Without the default feature, the test program is linked with Python.
       - run: cargo test --locked --no-default-features
 
-  wheels:
-    name: wheel (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
+  # Alone, because the remote tests need this wheel and no other.
+  linux-x86_64:
+    uses: ./.github/workflows/platform.yml
+    with:
+      name: linux-x86_64
+      os: ubuntu-latest
+      target: x86_64
+
+  platforms:
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-x86_64, os: ubuntu-latest, target: x86_64 }
           - { name: linux-aarch64, os: ubuntu-24.04-arm, target: aarch64 }
           - { name: macos-aarch64, os: macos-latest, target: aarch64 }
-          - { name: macos-x86_64, os: macos-latest, target: x86_64 }
           - { name: windows-x86_64, os: windows-latest, target: x64 }
+    uses: ./.github/workflows/platform.yml
+    with:
+      name: ${{ matrix.name }}
+      os: ${{ matrix.os }}
+      target: ${{ matrix.target }}
+
+  # Only built, because GitHub's Macs have another processor.
+  macos-x86_64:
+    name: macos-x86_64 / wheel
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: ./.github/actions/wheel
         with:
-          python-version: "3.12"
-      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
-        with:
-          target: ${{ matrix.target }}
-          args: --release --locked --out dist
-          manylinux: auto
-          rust-toolchain: stable
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: dist-${{ matrix.name }}
-          path: dist/
-          if-no-files-found: error
+          name: macos-x86_64
+          target: x86_64
 
-  python-tests:
-    name: Python tests (${{ matrix.name }}, ${{ matrix.python }})
-    needs: wheels
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        name: [linux-x86_64, linux-aarch64, macos-aarch64, windows-x86_64]
-        python: ["3.12", "3.15"]
-        include:
-          - { name: linux-x86_64, os: ubuntu-latest }
-          - { name: linux-aarch64, os: ubuntu-24.04-arm }
-          - { name: macos-aarch64, os: macos-latest }
-          - { name: windows-x86_64, os: windows-latest }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          python-version: ${{ matrix.python }}
-          enable-cache: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: dist-${{ matrix.name }}
-          path: dist/
-      # Only the wheel is used, not the source code of this repository.
-      - run: uv run --isolated --no-project --no-index --find-links dist --with junk-reader python -c "import junk_reader"
-      - shell: bash
-        run: uv run --isolated --no-project --with "$(ls dist/*.whl)" --with pytest pytest -q tests
-
-  # Servers in containers only run on Linux, so this is not in python-tests.
+  # Servers in containers only run on Linux, so this is not in platform.yml.
   remote-tests:
     name: Remote tests (PostgreSQL, MySQL, MariaDB)
-    needs: wheels
+    needs: linux-x86_64
     runs-on: ubuntu-latest
     services:
       postgres:

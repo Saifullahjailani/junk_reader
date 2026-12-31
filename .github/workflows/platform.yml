@@ -1,0 +1,59 @@
+name: Platform
+
+# Builds the wheel for one system and tests it there. ci.yml runs this once for each
+# system, so no system waits for the others.
+on:
+  workflow_call:
+    inputs:
+      name:
+        type: string
+        required: true
+      os:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  wheel:
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/wheel
+        with:
+          name: ${{ inputs.name }}
+          target: ${{ inputs.target }}
+
+  python-tests:
+    name: Python tests (${{ matrix.python }})
+    needs: wheel
+    runs-on: ${{ inputs.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.15"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-${{ inputs.name }}
+          path: dist/
+      # Only the wheel is used, not the source code of this repository.
+      - run: uv run --isolated --no-project --no-index --find-links dist --with junk-reader python -c "import junk_reader"
+      - shell: bash
+        run: uv run --isolated --no-project --with "$(ls dist/*.whl)" --with pytest pytest -q tests

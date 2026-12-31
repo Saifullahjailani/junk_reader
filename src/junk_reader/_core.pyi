@@ -35,6 +35,27 @@ class RowReader:
     def __iter__(self) -> RowReader: ...
     def __next__(self) -> list[list[str | None]]: ...
 
+class RemoteReader:
+    """Read one table from PostgreSQL, MySQL or MariaDB, without changing anything."""
+
+    def __init__(
+        self,
+        url: str,
+        table: str,
+        *,
+        batch_size: int = 10_000,
+        user: str | None = None,
+        password: str | None = None,
+        ssl: bool | None = None,
+        ssl_ca: str | PathLike[str] | None = None,
+    ) -> None: ...
+    @property
+    def table(self) -> str: ...
+    @property
+    def columns(self) -> list[str]: ...
+    def __iter__(self) -> RemoteReader: ...
+    def __next__(self) -> list[list[str | None]]: ...
+
 def read(
     path: str | PathLike[str],
     delimiter: str | None = None,

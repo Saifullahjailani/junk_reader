@@ -5,10 +5,11 @@ use super::element::{has_values, read_row, same_name};
 use super::lexer::{Lexer, Token};
 use super::rows::{RowTag, Rows, find_more_rows, find_next_list, find_rows};
 use crate::primitives::{Issue, IssueType, Pointer, Record, Source};
-use crate::reader::columns::{Columns, skipped_record};
-use crate::reader::file_kind::Format;
-use crate::reader::text::TextReader;
-use crate::reader::{Parser, ReadError};
+use crate::reader::ReadError;
+use crate::reader::file::Parser;
+use crate::reader::file::columns::{Columns, skipped_record};
+use crate::reader::file::file_kind::Format;
+use crate::reader::file::text::TextReader;
 
 /// How much of the file is used to find the tag with the rows.
 const SEARCH_BYTES: usize = 1024 * 1024;
@@ -519,7 +520,7 @@ fn encoding_in_file(source: &Source) -> Result<Option<String>, ReadError> {
 
     let mut start = Vec::new();
     if let Ok((file, _)) =
-        crate::reader::input::open_file(&source.path, source.options.max_unpacked_bytes)
+        crate::reader::file::input::open_file(&source.path, source.options.max_unpacked_bytes)
     {
         file.take(200).read_to_end(&mut start)?;
     }

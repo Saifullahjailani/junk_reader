@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use super::escape::unescape;
 use super::lexer::{Lexer, Problem};
-use crate::reader::columns::Pair;
+use crate::reader::file::columns::Pair;
 
 /// One object, and its text in the file.
 #[derive(Debug, PartialEq)]

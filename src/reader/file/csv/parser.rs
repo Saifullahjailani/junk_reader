@@ -4,9 +4,10 @@ use super::detector::{self, SAMPLE_LINES};
 use super::spliter::Spliter;
 use super::table_start;
 use crate::primitives::{Dialect, Issue, IssueType, Pointer, ReadOptions, Record, Source};
-use crate::reader::file_kind::Format;
-use crate::reader::text::TextReader;
-use crate::reader::{Parser, ReadError};
+use crate::reader::ReadError;
+use crate::reader::file::Parser;
+use crate::reader::file::file_kind::Format;
+use crate::reader::file::text::TextReader;
 
 /// A quoted value can continue over this many extra lines.
 const MAX_QUOTED_LINES: usize = 100;

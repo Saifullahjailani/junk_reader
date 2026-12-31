@@ -9,9 +9,9 @@ use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{CoderResult, Decoder, Encoding, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252};
 
 use crate::primitives::{Issue, IssueType, Pointer, Source};
+use crate::reader::ReadError;
 
 use super::{
-    ReadError,
     file_kind::{Format, binary_kind, text_kind},
     input::{Damage, Input, open_file},
     sql::encoding::{BinaryValues, declared},

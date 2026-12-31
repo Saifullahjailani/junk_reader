@@ -14,5 +14,5 @@ use pyo3::prelude::*;
 #[pymodule]
 mod _core {
     #[pymodule_export]
-    use crate::python::{RowReader, read};
+    use crate::python::{RemoteReader, RowReader, read};
 }

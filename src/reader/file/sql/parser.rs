@@ -11,10 +11,11 @@ use super::schema::Schema;
 use super::statement::{Content, Created, Head, Name, read_copy, read_create, read_insert};
 use super::value::{name_text, value_text};
 use crate::primitives::{Issue, IssueType, Pointer, Record, Source};
-use crate::reader::columns::{Columns, Pair, skipped_record};
-use crate::reader::file_kind::Format;
-use crate::reader::text::TextReader;
-use crate::reader::{Parser, ReadError};
+use crate::reader::ReadError;
+use crate::reader::file::Parser;
+use crate::reader::file::columns::{Columns, Pair, skipped_record};
+use crate::reader::file::file_kind::Format;
+use crate::reader::file::text::TextReader;
 
 /// How much of the file is used to find out which database wrote it.
 const SAMPLE_BYTES: usize = 256 * 1024;

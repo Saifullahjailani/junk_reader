@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use super::ReadError;
 use crate::primitives::*;
+use crate::reader::ReadError;
 
 pub trait Reader {
     fn extensions(&self) -> &'static [&'static str];

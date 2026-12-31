@@ -3,9 +3,10 @@ use std::io::{self, Read, Seek};
 
 use super::parser::ExcelParser;
 use crate::primitives::Source;
-use crate::reader::csv::CsvReader;
-use crate::reader::file_kind::Format;
-use crate::reader::{Parser, ReadError, Reader};
+use crate::reader::ReadError;
+use crate::reader::file::csv::CsvReader;
+use crate::reader::file::file_kind::Format;
+use crate::reader::file::{Parser, Reader};
 
 pub struct ExcelReader;
 

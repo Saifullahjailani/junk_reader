@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use super::escape::unescape;
 use super::lexer::Lexer;
 use super::line::{Object, bare_value};
-use crate::reader::columns::Pair;
+use crate::reader::file::columns::Pair;
 
 const CUT: &str = "kept what was left of a cut line";
 const OUTSIDE: &str = "skipped text outside the object";

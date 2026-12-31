@@ -6,10 +6,11 @@ use super::line::{Object, Stop, only_closes, parse_line, parse_start};
 use super::repair::repair;
 use super::wrapper::{Step, Wrapper, is_wrapped};
 use crate::primitives::{Issue, IssueType, Pointer, Record, Source};
-use crate::reader::columns::{Columns, skipped_record};
-use crate::reader::file_kind::Format;
-use crate::reader::text::{Line, TextReader};
-use crate::reader::{Parser, ReadError};
+use crate::reader::ReadError;
+use crate::reader::file::Parser;
+use crate::reader::file::columns::{Columns, skipped_record};
+use crate::reader::file::file_kind::Format;
+use crate::reader::file::text::{Line, TextReader};
 
 /// An object can be written over this many extra lines.
 const MAX_OBJECT_LINES: usize = 1_000;

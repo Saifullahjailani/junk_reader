@@ -471,7 +471,8 @@ The code is in `src`:
 
 | Path | What it does |
 |---|---|
-| `reader/` | opens files and splits them into records |
+| `reader/file/` | opens files and splits them into records |
+| `reader/remote/` | reads tables from servers |
 | `checker.rs` | finds blank, short and long rows, and repeated headers |
 | `cleaner.rs` | trims values and finds missing ones |
 | `header.rs` | fixes column names |

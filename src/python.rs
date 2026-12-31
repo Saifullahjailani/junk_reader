@@ -1,18 +1,21 @@
 use std::path::PathBuf;
 
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyConnectionError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyType};
 
 use crate::pipeline::{self, RowStream};
 use crate::primitives::{CleanRow, Issue, ReadOptions, Source};
-use crate::reader::{ReadError, inner_path};
+use crate::reader::ReadError;
+use crate::reader::file::inner_path;
+use crate::reader::remote::{self, RemoteSource, RemoteTable};
 
 impl From<ReadError> for PyErr {
     fn from(error: ReadError) -> Self {
         match error {
             ReadError::Io(error) => error.into(),
+            ReadError::Connection(_) => PyConnectionError::new_err(error.to_string()),
             error => PyValueError::new_err(error.to_string()),
         }
     }
@@ -332,5 +335,66 @@ impl RowReader {
         }
 
         Ok(batch)
+    }
+}
+
+/// Reads one table from a server, in batches.
+#[pyclass]
+pub struct RemoteReader {
+    reader: Box<dyn RemoteTable>,
+    batch_size: usize,
+    table: String,
+}
+
+#[pymethods]
+impl RemoteReader {
+    #[new]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (url, table, *, batch_size=10_000, user=None, password=None, ssl=None, ssl_ca=None))]
+    fn new(
+        py: Python<'_>,
+        url: String,
+        table: String,
+        batch_size: usize,
+        user: Option<String>,
+        password: Option<String>,
+        ssl: Option<bool>,
+        ssl_ca: Option<PathBuf>,
+    ) -> PyResult<Self> {
+        if batch_size == 0 {
+            return Err(PyValueError::new_err("batch_size must be at least 1"));
+        }
+        let source = RemoteSource {
+            url,
+            table,
+            user,
+            password,
+            ssl,
+            ssl_ca,
+        };
+        Ok(Self {
+            reader: py.detach(|| remote::open(&source))?,
+            batch_size,
+            table: source.table,
+        })
+    }
+
+    #[getter]
+    fn table(&self) -> &str {
+        &self.table
+    }
+
+    #[getter]
+    fn columns(&self) -> Vec<String> {
+        self.reader.columns().to_vec()
+    }
+
+    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __next__(&mut self, py: Python<'_>) -> PyResult<Option<Vec<Vec<Option<String>>>>> {
+        let batch = py.detach(|| self.reader.next_batch(self.batch_size))?;
+        Ok(Some(batch).filter(|batch| !batch.is_empty()))
     }
 }

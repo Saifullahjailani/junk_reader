@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
-use super::{Parser, ReadError};
+use super::Parser;
 use crate::primitives::{Issue, Record};
+use crate::reader::ReadError;
 
 /// Gives only the table that the user asked for.
 pub struct OneTable<P> {

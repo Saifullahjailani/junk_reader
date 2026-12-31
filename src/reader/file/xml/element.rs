@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use super::lexer::{Lexer, Token, decode};
-use crate::reader::columns::Pair;
+use crate::reader::file::columns::Pair;
 
 /// Tags inside more tags than this are read as text.
 const MAX_DEPTH: usize = 100;

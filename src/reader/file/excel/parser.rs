@@ -5,8 +5,9 @@ use std::sync::Arc;
 use super::sheet::{SheetRow, SheetRows, open_workbook, sheet_names};
 use super::table::{Table, find_table};
 use crate::primitives::{Issue, IssueType, Pointer, ReadOptions, Record, Source};
-use crate::reader::columns::skipped_record;
-use crate::reader::{Parser, ReadError};
+use crate::reader::ReadError;
+use crate::reader::file::Parser;
+use crate::reader::file::columns::skipped_record;
 
 /// How many rows are used to find the table and its header.
 const SAMPLE_ROWS: usize = 100;

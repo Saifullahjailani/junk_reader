@@ -1,8 +1,9 @@
 use super::parser::JsonlParser;
 use crate::primitives::Source;
-use crate::reader::file_kind::Format;
-use crate::reader::one_table::OneTable;
-use crate::reader::{Parser, ReadError, Reader};
+use crate::reader::ReadError;
+use crate::reader::file::file_kind::Format;
+use crate::reader::file::one_table::OneTable;
+use crate::reader::file::{Parser, Reader};
 
 pub struct JsonlReader;
 

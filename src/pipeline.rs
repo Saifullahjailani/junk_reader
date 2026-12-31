@@ -4,7 +4,8 @@ use crate::header::clean_headers;
 use crate::primitives::{
     CleanRow, Column, DataType, Issue, IssueType, Pointer, Report, Source, Table,
 };
-use crate::reader::{self, Parser, ReadError};
+use crate::reader::ReadError;
+use crate::reader::file::{self, Parser};
 
 /// What is known about one table of the file.
 struct TableState {
@@ -28,7 +29,7 @@ pub struct RowStream {
 
 impl RowStream {
     pub fn open(source: &Source) -> Result<Self, ReadError> {
-        let parser = reader::open(source)?;
+        let parser = file::open(source)?;
         let mut report = Report::new(source.table.clone());
         report.settings = parser.settings();
 

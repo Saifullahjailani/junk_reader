@@ -1,4 +1,4 @@
-use super::file_kind::Format;
+use super::file::Format;
 use std::{
     fmt::{self},
     io,
@@ -18,6 +18,16 @@ pub enum ReadError {
     /// A .gz file is larger than the limit after unpacking.
     TooLarge(String),
     Excel(String),
+    /// What a server said, never with the URL, because that holds the password.
+    Remote(String),
+    /// The URL starts with something else than the servers we know.
+    UnknownServer,
+    /// The server could not be reached, or the connection broke.
+    Connection(String),
+    Certificate {
+        path: String,
+        error: String,
+    },
     NoSheet {
         name: String,
         sheets: Vec<String>,
@@ -39,6 +49,17 @@ impl fmt::Display for ReadError {
             }
             Self::TooLarge(error) => write!(f, "{error}"),
             Self::EmptyOption(name) => write!(f, "{name} cannot be empty"),
+            Self::UnknownServer => {
+                write!(
+                    f,
+                    "the url must start with postgres://, mysql:// or mariadb://"
+                )
+            }
+            Self::Connection(error) => write!(f, "no connection to the server: {error}"),
+            Self::Certificate { path, error } => {
+                write!(f, "cannot read this certificate file: {error}: {path}")
+            }
+            Self::Remote(error) => write!(f, "cannot read from the server: {error}"),
             Self::Excel(error) => write!(f, "cannot read this Excel file: {error}"),
             Self::NoSheet { name, sheets } => {
                 let sheets = sheets.join(", ");

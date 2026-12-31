@@ -1,6 +1,7 @@
 use super::parser::CsvParser;
 use crate::primitives::Source;
-use crate::reader::{Parser, ReadError, Reader};
+use crate::reader::ReadError;
+use crate::reader::file::{Parser, Reader};
 
 pub struct CsvReader;
 

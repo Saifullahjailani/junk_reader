@@ -1,6 +1,6 @@
 use super::sheet::SheetRow;
-use crate::reader::csv::header_check::votes;
-use crate::reader::csv::sample::SampleRow;
+use crate::reader::file::csv::header_check::votes;
+use crate::reader::file::csv::sample::SampleRow;
 
 /// Where the table is in the sheet.
 #[derive(Debug, PartialEq)]

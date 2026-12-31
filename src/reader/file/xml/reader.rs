@@ -1,7 +1,8 @@
 use super::parser::XmlParser;
 use crate::primitives::Source;
-use crate::reader::one_table::OneTable;
-use crate::reader::{Parser, ReadError, Reader};
+use crate::reader::ReadError;
+use crate::reader::file::one_table::OneTable;
+use crate::reader::file::{Parser, Reader};
 
 pub struct XmlReader;
 

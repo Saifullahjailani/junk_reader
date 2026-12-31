@@ -1,11 +1,11 @@
 name: CI
 
-# Runs on every push, and publish.yml runs it again before a release. The Python
-# tests use the same wheels that are published.
+# Runs on every push to master, and publish.yml runs it again before a release. For
+# another branch, start it by hand on GitHub. The Python tests use the same wheels
+# that are published.
 on:
   push:
-    branches: ["**"]
-  pull_request:
+    branches: [master]
   workflow_dispatch:
   workflow_call:
 

@@ -30,6 +30,12 @@ pub trait Parser: Iterator<Item = Result<Record, ReadError>> + Send + Sync {
         false
     }
 
+    /// The last line and what was wrong, when the rest of the file could not be
+    /// read. Known after the last record.
+    fn damage(&self) -> Option<(usize, &str)> {
+        None
+    }
+
     /// How the file is being read, such as its encoding.
     fn settings(&self) -> Vec<(&'static str, String)>;
 }

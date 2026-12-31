@@ -14,4 +14,6 @@ pub struct ReadOptions {
     pub comment: Option<String>, // skip lines that start with this
     pub sheet: Option<String>,   // only for Excel files
     pub table: Option<String>,   // SQL, JSON and XML
+    /// The most bytes that a .gz file can have after unpacking.
+    pub max_unpacked_bytes: Option<u64>,
 }

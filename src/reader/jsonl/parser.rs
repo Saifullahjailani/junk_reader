@@ -62,7 +62,7 @@ impl JsonlParser {
             return Err(ReadError::EmptyOption("comment"));
         }
 
-        let mut text = TextReader::open(&source.path, options.encoding.as_deref(), format)?;
+        let mut text = TextReader::open(source, options.encoding.as_deref(), format)?;
         for _ in 0..options.skip_rows.unwrap_or(0) {
             if text.next_line().transpose()?.is_none() {
                 break;
@@ -683,6 +683,10 @@ impl Parser for JsonlParser {
 
     fn more_tables(&self) -> bool {
         self.wrapper.is_some()
+    }
+
+    fn damage(&self) -> Option<(usize, &str)> {
+        self.text.damage()
     }
 
     fn settings(&self) -> Vec<(&'static str, String)> {

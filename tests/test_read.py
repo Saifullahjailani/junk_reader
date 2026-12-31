@@ -1,4 +1,5 @@
 import dataclasses
+import gzip
 import json
 import threading
 import time
@@ -1790,3 +1791,162 @@ INSERT INTO a_old (id, name, old_name) VALUES (3, 'x', 'y');
         "a_2": (["no"], [["5"]]),
     }
     assert [i.type for i in result.issues] == ["SKIPPED", "HEADER", "SKIPPED", "HEADER"]
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "table", "rows"),
+    [
+        ("users.csv.gz", b"id,name\n1,ali\n", "users", [["1", "ali"]]),
+        ("USERS.CSV.GZ", b"id,name\n1,ali\n", "USERS", [["1", "ali"]]),
+        ("users.tsv.gz", "id\tname\n1\tعلی\n".encode("utf-16"), "users", [["1", "علی"]]),
+        ("a.json.gz", b'{"users": [{"id": 1}]}', "users", [["1"]]),
+        ("a.jsonl.gz", b'{"id": 1}\n{"id": 2}\n', "a", [["1"], ["2"]]),
+        ("a.sql.gz", b"INSERT INTO users (id) VALUES (1);", "users", [["1"]]),
+        (
+            "a.xml.gz",
+            '<?xml version="1.0" encoding="windows-1251"?><a><b><n>Иван</n></b><b><n>Я</n></b></a>'.encode(
+                "windows-1251"
+            ),
+            "a.b",
+            [["Иван"], ["Я"]],
+        ),
+    ],
+)
+def test_gzip_files(tmp_path, name, data, table, rows):
+    path = tmp_path / name
+    path.write_bytes(gzip.compress(data))
+    result = junk_reader.read(path)
+
+    assert [(t.name, t.rows) for t in result.tables] == [(table, rows)]
+    assert result.issues == []
+
+
+def test_gzip_with_several_parts(tmp_path):
+    path = tmp_path / "users.csv.gz"
+    path.write_bytes(gzip.compress(b"id,name\n1,ali\n") + gzip.compress(b"2,sara\n"))
+
+    assert junk_reader.read(path).rows == [["1", "ali"], ["2", "sara"]]
+
+
+GOOD_ROWS = [[str(i), f"ali {i * 7919 % 10_007}"] for i in range(20_000)]
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        ("a.csv.gz", "id,name\n" + "".join(f"{i},{n}\n" for i, n in GOOD_ROWS)),
+        ("a.jsonl.gz", "".join(f'{{"id": {i}, "name": "{n}"}}\n' for i, n in GOOD_ROWS)),
+        ("a.json.gz", "[" + ",\n".join(f'{{"id": {i}, "name": "{n}"}}' for i, n in GOOD_ROWS) + "]"),
+        ("a.sql.gz", "".join(f"INSERT INTO a (id, name) VALUES ({i}, '{n}');\n" for i, n in GOOD_ROWS)),
+        (
+            "a.xml.gz",
+            "<a>" + "".join(f"<b><id>{i}</id><name>{n}</name></b>\n" for i, n in GOOD_ROWS) + "</a>",
+        ),
+    ],
+)
+def test_a_cut_gzip_file_returns_its_good_rows(tmp_path, name, data):
+    path = tmp_path / name
+    packed = gzip.compress(data.encode())
+    path.write_bytes(packed[: len(packed) // 2])
+    result = junk_reader.read(path)
+
+    # Only the last row can be wrong, because it was cut too.
+    count = len(result.rows)
+    assert 5000 < count < 20_000
+    assert result.rows[:-1] == GOOD_ROWS[: count - 1]
+    issue = result.issues[-1]
+    assert (issue.type, issue.table) == ("UNREADABLE", "a")
+    assert "the last one can be incomplete" in issue.fix
+    assert [i.type for i in result.issues].count("UNREADABLE") == 1
+
+    reader = junk_reader.RowReader(path, batch_size=1000)
+    assert sum(len(batch) for batch in reader) == count
+    assert [i.type for i in reader.take_issues()].count("UNREADABLE") == 1
+
+    # The last bytes are only a check of the data, so all rows are there.
+    path.write_bytes(packed[:-3])
+    result = junk_reader.read(path)
+    assert (result.rows, [i.type for i in result.issues]) == (GOOD_ROWS, ["UNREADABLE"])
+
+
+@pytest.mark.parametrize("packed", [True, False])
+def test_a_cut_inside_a_letter_does_not_change_the_other_rows(tmp_path, packed):
+    text = '[{"name": "José"}, {"name": "علی"}, {"name": "Zoé'.encode()[:-1]
+    data = gzip.compress(text)[:-8] if packed else text
+    path = tmp_path / ("a.json.gz" if packed else "a.json")
+    path.write_bytes(data)
+    result = junk_reader.read(path)
+
+    assert result.rows[:2] == [["José"], ["علی"]]
+    assert result.rows[2][0].startswith("Zo")
+    assert "ENCODING" in [i.type for i in result.issues]
+
+
+def test_a_gzip_file_without_any_good_row(tmp_path):
+    path = tmp_path / "users.csv.gz"
+    path.write_bytes(gzip.compress(b"id,name\n1,ali\n")[:8])
+    result = junk_reader.read(path)
+
+    assert result.rows == []
+    assert [(i.type, i.line) for i in result.issues] == [("UNREADABLE", 1)]
+
+
+@pytest.mark.parametrize("ext", ["json", "jsonl"])
+@pytest.mark.parametrize("junk", ["é", "é{", "“id”: 1", "é]", "😀}"])
+def test_json_with_a_special_letter_outside_a_row(tmp_path, ext, junk):
+    path = tmp_path / f"a.{ext}"
+    path.write_text(f'{{"id": 1}}\n{junk}\n{{"id": 2}}\n', encoding="utf-8")
+
+    rows = junk_reader.read(path).rows
+    assert (rows[0][0], rows[-1][0]) == ("1", "2")
+
+
+def test_a_gzip_file_that_is_too_large(tmp_path):
+    data = b"id,name\n" + b"1,ali\n" * 100_000
+    path = tmp_path / "users.csv.gz"
+    path.write_bytes(gzip.compress(data))
+    message = "larger than 300000 bytes after unpacking, set max_unpacked_bytes"
+
+    with pytest.raises(ValueError, match=message):
+        junk_reader.read(path, max_unpacked_bytes=300_000)
+    for limit in (len(data), None):
+        assert len(junk_reader.read(path, max_unpacked_bytes=limit).rows) == 100_000
+
+    # The rows before the limit still come, but the file never looks complete.
+    reader = junk_reader.RowReader(path, batch_size=1000, max_unpacked_bytes=300_000)
+    count = 0
+    with pytest.raises(ValueError, match=message):
+        for batch in reader:
+            count += len(batch)
+    assert 40_000 < count < 50_000
+
+    plain = tmp_path / "users.csv"
+    plain.write_bytes(data)
+    assert len(junk_reader.read(plain, max_unpacked_bytes=1).rows) == 100_000
+
+
+@pytest.mark.parametrize(
+    ("name", "start", "row"),
+    [
+        ("a.json.gz", b"[", b'{"id": 1},\n'),
+        ("a.jsonl.gz", b"", b'{"id": 1}\n'),
+        ("a.sql.gz", b"", b"INSERT INTO a VALUES (1);\n"),
+        ("a.xml.gz", b"<a>", b"<b><id>1</id></b>\n"),
+    ],
+)
+def test_the_unpacked_limit_works_in_every_format(tmp_path, name, start, row):
+    path = tmp_path / name
+    path.write_bytes(gzip.compress(start + row * 20_000))
+
+    for limit in (0, 100, 150_000):
+        with pytest.raises(ValueError, match=f"larger than {limit} bytes"):
+            junk_reader.read(path, max_unpacked_bytes=limit)
+
+
+def test_the_content_decides_if_a_file_is_packed(tmp_path):
+    packed = tmp_path / "users.csv"
+    packed.write_bytes(gzip.compress(b"id,name\n1,ali\n"))
+    plain = tmp_path / "plain.csv.gz"
+    plain.write_bytes(b"id,name\n1,ali\n")
+
+    assert junk_reader.read(packed).rows == junk_reader.read(plain).rows == [["1", "ali"]]

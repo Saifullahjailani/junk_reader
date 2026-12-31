@@ -63,8 +63,9 @@ impl Balance {
                 b'}' | b']' if open.pop() != Some(byte) => return None,
                 _ => {}
             }
-            if open.is_empty() {
-                return Some(index + 1);
+            if open.is_empty() && !byte.is_ascii_whitespace() {
+                // Text without a bracket at its start is not an object.
+                return matches!(byte, b'}' | b']').then_some(index + 1);
             }
         }
         None
@@ -132,6 +133,20 @@ impl Balance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brackets_must_match() {
+        for (text, expected) in [
+            (r#"{"a": [1]}, x"#, Some(10)),
+            (" {}", Some(3)),
+            (r#"{"a": [1}]"#, None),
+            (r#"{"a": 1"#, None),
+            ("é {}", None),
+            ("", None),
+        ] {
+            assert_eq!(Balance::matching_end(text), expected, "{text}");
+        }
+    }
 
     #[test]
     fn finds_the_end_on_a_later_line() {

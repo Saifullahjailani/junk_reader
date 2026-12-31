@@ -189,7 +189,7 @@ pub struct SqlParser {
 impl SqlParser {
     pub fn open(source: &Source) -> Result<Self, ReadError> {
         let options = &source.options;
-        let mut input = TextReader::open(&source.path, options.encoding.as_deref(), Format::Sql)?;
+        let mut input = TextReader::open(source, options.encoding.as_deref(), Format::Sql)?;
         for _ in 0..options.skip_rows.unwrap_or(0) {
             if input.next_line().transpose()?.is_none() {
                 break;
@@ -1173,6 +1173,10 @@ impl Parser for SqlParser {
 
     fn more_tables(&self) -> bool {
         self.asked.is_none()
+    }
+
+    fn damage(&self) -> Option<(usize, &str)> {
+        self.input.damage()
     }
 
     fn settings(&self) -> Vec<(&'static str, String)> {

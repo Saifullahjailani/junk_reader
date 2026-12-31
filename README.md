@@ -11,6 +11,7 @@ print(result.columns, result.rows, result.issues)
 
 - **No setup.** The encoding, delimiter, quotes, header and the start of the table are detected.
 - **It keeps going.** Short rows, unclosed quotes, broken JSON and cut files do not stop it.
+- **Compressed files work too.** `users.csv.gz` is read like `users.csv`, with nothing else to install.
 - **You see every fix.** Each problem has a line number, and the original text if there is one.
 - **Large files are fine.** Rows can be streamed in batches. In one test, a CSV file with 1,000,000 rows took 0.6 seconds and 30 MB of memory.
 
@@ -190,6 +191,8 @@ The format is chosen by the file ending, and all formats use the same two functi
 | [JSON Lines](#json-lines) | `.jsonl`, `.ndjson` | one |
 | [XML](#xml) | `.xml` | one for each list of rows |
 
+All of them except Excel can also be [compressed](#compressed-files), such as `users.csv.gz`.
+
 ### CSV and text
 
 - **The delimiter can be any text**, also with several characters, such as `||`.
@@ -350,6 +353,33 @@ result.settings.list_name
 - The encoding in the first line, such as `encoding="windows-1251"`, is used. Otherwise it is detected.
 - New columns go at the end, like in JSON Lines. The options `delimiter`, `quote`, `has_header` and `comment` have no effect.
 
+### Compressed files
+
+Add `.gz` to the file ending, and the file is unpacked while it is read. This example makes such a file first:
+
+```python
+import gzip
+
+with gzip.open("small.csv.gz", "wt") as file:
+    file.write("id,name\n1,ali\n")
+
+result = junk_reader.read("small.csv.gz")
+result.tables[0].name, result.rows
+# ('small', [['1', 'ali']])
+```
+
+- **The name must still show the format**, so `users.csv.gz` works and `users.gz` does not.
+- **There is a size limit.** A tiny file can unpack to many GB, so reading stops with a `ValueError` after 1 GB of unpacked data. Change this with `max_unpacked_bytes`. `RowReader` gives you the batches before that first.
+- **Cut and damaged files return the rows before the damage**, and an `UNREADABLE` issue at the end. The last row can be incomplete.
+- Files that are not compressed have no size limit.
+- Excel files inside `.gz` and other compressed files, such as `.zip`, are not supported.
+
+If other people upload the files, use `RowReader` with a lower limit. `read` can need several times more memory than the size of the unpacked file:
+
+```python
+reader = junk_reader.RowReader("small.csv.gz", max_unpacked_bytes=100_000_000)
+```
+
 ## Options
 
 Both `read` and `RowReader` accept these. Settings that you leave as `None` are detected from the file.
@@ -366,6 +396,7 @@ Both `read` and `RowReader` accept these. Settings that you leave as `None` are 
 | `sheet` | `None` | the name of the only Excel sheet to read |
 | `table` | `None` | the name of the only table to read from a SQL, JSON or XML file, such as `"users"` or `"public.users"` |
 | `max_rows` | `None` | the most rows to return, in each table |
+| `max_unpacked_bytes` | `1_000_000_000` | the largest size of a [`.gz` file](#compressed-files) after unpacking. Use `None` for no limit. |
 | `batch_size` | `10_000` | rows in each batch (`RowReader` only) |
 
 ## Issue types
@@ -380,7 +411,7 @@ Both `read` and `RowReader` accept these. Settings that you leave as `None` are 
 | `QUOTES` | a quote was never closed, there is text after a closing quote, or whole lines are in quotes like `"1,ali"` | keeps the quote or the text, or removes the quotes around the lines |
 | `HIDDEN` | a value or column name has characters that nobody can see, such as a zero-width space | removes them, and turns special spaces into normal ones |
 | `BROKEN` | a row is not valid JSON, XML or SQL | repairs it and keeps what it can, and `fix` says how |
-| `UNREADABLE` | the rest of an Excel sheet is broken | returns the rows before it |
+| `UNREADABLE` | the rest of an Excel sheet or a `.gz` file is broken | returns the rows before it |
 | `ENCODING` | some text is not in the expected encoding | finds the most likely older encoding for it, or replaces the unreadable characters if you chose the encoding |
 
 ## Errors
@@ -400,7 +431,7 @@ except ValueError as error:
 | Error | When |
 |---|---|
 | `FileNotFoundError` | there is no file at this path |
-| `ValueError` | the file is not supported or does not fit its ending, an option is wrong, or the `sheet` or `table` does not exist. The message says which one it is. |
+| `ValueError` | the file is not supported or does not fit its ending, an option is wrong, a `.gz` file is larger than `max_unpacked_bytes`, or the `sheet` or `table` does not exist. The message says which one it is. |
 
 An empty CSV file is not an error. It gives no columns and no rows.
 
@@ -408,6 +439,7 @@ An empty CSV file is not an error. It gives no columns and no rows.
 
 - Detection is a guess from the start of the file. Check `settings`, and pass the option yourself if a guess is wrong.
 - PDF files, images and web pages, and files that do not fit their extension, such as a `.csv` file that holds Excel, JSON or XML data, raise a `ValueError` that names what was found. The check looks at the start of the file, so an unusual file type can still slip through.
+- `max_unpacked_bytes` does not cover Excel files. They are compressed inside, so a small one can also need a lot of memory.
 - Older encodings, such as Windows-1251 for Russian, are a guess based on the letters. With only a few words it can be wrong, so pass `encoding` if you know it.
 - A header is found by comparing the first row with the rows below it. When a file has only words, there may be nothing to compare, and the first row is treated as the header. Pass `has_header=False` if it is not.
 

@@ -1,7 +1,9 @@
 use crate::checker::Checker;
 use crate::cleaner::Cleaner;
 use crate::header::clean_headers;
-use crate::primitives::{CleanRow, Column, DataType, Pointer, Report, Source, Table};
+use crate::primitives::{
+    CleanRow, Column, DataType, Issue, IssueType, Pointer, Report, Source, Table,
+};
 use crate::reader::{self, Parser, ReadError};
 
 /// What is known about one table of the file.
@@ -21,6 +23,7 @@ pub struct RowStream {
     tables: Vec<TableState>,
     current: usize,
     max_rows: Option<usize>, // in every table
+    finished: bool,
 }
 
 impl RowStream {
@@ -36,6 +39,7 @@ impl RowStream {
             current: 0,
             parser,
             max_rows: source.options.max_rows,
+            finished: false,
         };
         stream.start_table();
         Ok(stream)
@@ -64,6 +68,20 @@ impl RowStream {
             filled: Vec::new(),
             returned: 0,
         });
+    }
+
+    /// Reports when the rest of the file could not be read.
+    fn finish(&mut self) {
+        if !self.finished
+            && let Some((line, error)) = self.parser.damage()
+        {
+            let ptr = Pointer::new(self.report.table.as_str(), line);
+            let fix = "returned the rows before the damaged part of this .gz file, \
+                       the last one can be incomplete";
+            let issue = Issue::new(IssueType::UNREADABLE, ptr, fix, error);
+            self.report.add_issue(issue);
+        }
+        self.finished = true;
     }
 
     /// The position of the table that the last row belongs to.
@@ -140,9 +158,13 @@ impl Iterator for RowStream {
             if self.tables[self.current].returned >= max && !self.parser.more_tables() {
                 return None;
             }
-            let record = match self.parser.next()? {
-                Ok(record) => record,
-                Err(error) => return Some(Err(error)),
+            let record = match self.parser.next() {
+                Some(Ok(record)) => record,
+                Some(Err(error)) => return Some(Err(error)),
+                None => {
+                    self.finish();
+                    return None;
+                }
             };
 
             self.current = self.parser.table();

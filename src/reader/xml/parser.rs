@@ -104,7 +104,7 @@ impl XmlParser {
             Some(name) => Some(name.clone()),
             None => encoding_in_file(source)?,
         };
-        let mut input = TextReader::open(&source.path, named.as_deref(), Format::Xml)?;
+        let mut input = TextReader::open(source, named.as_deref(), Format::Xml)?;
         for _ in 0..options.skip_rows.unwrap_or(0) {
             if input.next_line().transpose()?.is_none() {
                 break;
@@ -518,7 +518,9 @@ fn encoding_in_file(source: &Source) -> Result<Option<String>, ReadError> {
     use std::io::Read;
 
     let mut start = Vec::new();
-    if let Ok(file) = std::fs::File::open(&source.path) {
+    if let Ok((file, _)) =
+        crate::reader::input::open_file(&source.path, source.options.max_unpacked_bytes)
+    {
         file.take(200).read_to_end(&mut start)?;
     }
     let start = String::from_utf8_lossy(&start);
@@ -566,6 +568,10 @@ impl Parser for XmlParser {
 
     fn more_tables(&self) -> bool {
         true
+    }
+
+    fn damage(&self) -> Option<(usize, &str)> {
+        self.input.damage()
     }
 
     fn settings(&self) -> Vec<(&'static str, String)> {

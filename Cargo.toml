@@ -20,6 +20,7 @@ extension-module = ["pyo3/extension-module"]
 calamine = "0.41.0"
 chardetng = "1.0.0"
 encoding_rs = "0.8.44"
+flate2 = { version = "1.2.0", default-features = false, features = ["zlib-rs"] }
 # "abi3-py39" tells pyo3 (and maturin) to build using the stable ABI with minimum Python version 3.9
 pyo3 = { version = "0.28.2", features = ["abi3-py39"] }
 

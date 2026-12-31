@@ -89,6 +89,10 @@ impl<P: Parser> Parser for OneTable<P> {
         self.parser.more_tables()
     }
 
+    fn damage(&self) -> Option<(usize, &str)> {
+        self.parser.damage()
+    }
+
     fn settings(&self) -> Vec<(&'static str, String)> {
         let mut settings = self.parser.settings();
         for (key, value) in &mut settings {

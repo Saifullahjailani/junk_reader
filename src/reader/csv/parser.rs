@@ -32,7 +32,7 @@ impl CsvParser {
             return Err(ReadError::EmptyOption("comment"));
         }
 
-        let mut text = TextReader::open(&source.path, options.encoding.as_deref(), Format::Csv)?;
+        let mut text = TextReader::open(source, options.encoding.as_deref(), Format::Csv)?;
         let mut delimiter = options.delimiter.clone();
         let mut skipped = Vec::new();
 
@@ -164,6 +164,10 @@ impl Parser for CsvParser {
 
     fn header_issues(&self) -> &[Issue] {
         &self.header_issues
+    }
+
+    fn damage(&self) -> Option<(usize, &str)> {
+        self.text.damage()
     }
 
     fn settings(&self) -> Vec<(&'static str, String)> {

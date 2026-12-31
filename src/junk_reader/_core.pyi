@@ -17,6 +17,7 @@ class RowReader:
         comment: str | None = None,
         sheet: str | None = None,
         table: str | None = None,
+        max_unpacked_bytes: int | None = 1_000_000_000,
     ) -> None: ...
     @property
     def table(self) -> str:
@@ -46,5 +47,6 @@ def read(
     comment: str | None = None,
     sheet: str | None = None,
     table: str | None = None,
+    max_unpacked_bytes: int | None = 1_000_000_000,
 ) -> ReadResult:
     """Read a whole file. Use RowReader for very large files."""

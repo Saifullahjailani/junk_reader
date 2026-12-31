@@ -15,6 +15,8 @@ pub enum ReadError {
         path: String,
     },
     EmptyOption(&'static str),
+    /// A .gz file is larger than the limit after unpacking.
+    TooLarge(String),
     Excel(String),
     NoSheet {
         name: String,
@@ -35,6 +37,7 @@ impl fmt::Display for ReadError {
             Self::NotATable { kind, format, path } => {
                 write!(f, "this is {kind}, not a {format} file: {path}")
             }
+            Self::TooLarge(error) => write!(f, "{error}"),
             Self::EmptyOption(name) => write!(f, "{name} cannot be empty"),
             Self::Excel(error) => write!(f, "cannot read this Excel file: {error}"),
             Self::NoSheet { name, sheets } => {
@@ -60,6 +63,9 @@ impl std::error::Error for ReadError {
 
 impl From<io::Error> for ReadError {
     fn from(value: io::Error) -> Self {
-        Self::Io(value)
+        match value.kind() {
+            io::ErrorKind::FileTooLarge => Self::TooLarge(value.to_string()),
+            _ => Self::Io(value),
+        }
     }
 }

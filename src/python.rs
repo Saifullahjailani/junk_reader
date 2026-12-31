@@ -7,7 +7,7 @@ use pyo3::types::{PyDict, PyType};
 
 use crate::pipeline::{self, RowStream};
 use crate::primitives::{CleanRow, Issue, ReadOptions, Source};
-use crate::reader::ReadError;
+use crate::reader::{ReadError, inner_path};
 
 impl From<ReadError> for PyErr {
     fn from(error: ReadError) -> Self {
@@ -31,9 +31,10 @@ fn make_source(
     comment: Option<String>,
     sheet: Option<String>,
     table: Option<String>,
+    max_unpacked_bytes: Option<u64>,
 ) -> Source {
     Source {
-        table: path
+        table: inner_path(&path)
             .file_stem()
             .unwrap_or_default()
             .to_string_lossy()
@@ -50,6 +51,7 @@ fn make_source(
             comment,
             sheet,
             table,
+            max_unpacked_bytes,
             ..Default::default()
         },
     }
@@ -119,7 +121,7 @@ fn make_extras(py: Python<'_>, extras: Vec<Extra>) -> PyResult<Vec<Bound<'_, PyA
 
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (path, delimiter=None, has_header=None, null_values=Vec::new(), encoding=None, skip_rows=None, max_rows=None, quote=None, comment=None, sheet=None, table=None))]
+#[pyo3(signature = (path, delimiter=None, has_header=None, null_values=Vec::new(), encoding=None, skip_rows=None, max_rows=None, quote=None, comment=None, sheet=None, table=None, max_unpacked_bytes=1_000_000_000))]
 pub fn read(
     py: Python<'_>,
     path: PathBuf,
@@ -133,6 +135,7 @@ pub fn read(
     comment: Option<String>,
     sheet: Option<String>,
     table: Option<String>,
+    max_unpacked_bytes: Option<u64>,
 ) -> PyResult<Bound<'_, PyAny>> {
     let source = make_source(
         path,
@@ -146,6 +149,7 @@ pub fn read(
         comment,
         sheet,
         table,
+        max_unpacked_bytes,
     );
     let (found, report) = py.detach(|| pipeline::read(&source))?;
 
@@ -193,7 +197,7 @@ pub struct RowReader {
 impl RowReader {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (path, delimiter=None, has_header=None, null_values=Vec::new(), batch_size=10_000, encoding=None, skip_rows=None, max_rows=None, quote=None, comment=None, sheet=None, table=None))]
+    #[pyo3(signature = (path, delimiter=None, has_header=None, null_values=Vec::new(), batch_size=10_000, encoding=None, skip_rows=None, max_rows=None, quote=None, comment=None, sheet=None, table=None, max_unpacked_bytes=1_000_000_000))]
     fn new(
         py: Python<'_>,
         path: PathBuf,
@@ -208,6 +212,7 @@ impl RowReader {
         comment: Option<String>,
         sheet: Option<String>,
         table: Option<String>,
+        max_unpacked_bytes: Option<u64>,
     ) -> PyResult<Self> {
         if batch_size == 0 {
             return Err(PyValueError::new_err("batch_size must be at least 1"));
@@ -225,6 +230,7 @@ impl RowReader {
             comment,
             sheet,
             table,
+            max_unpacked_bytes,
         );
 
         Ok(Self {

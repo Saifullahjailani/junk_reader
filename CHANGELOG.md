@@ -11,12 +11,21 @@ What is in junk-reader. The format follows
 - JSON and XML files return all their lists, each as a table. A list inside a row
   stays in its row, as JSON text.
 - `table=` also picks one list from a JSON or XML file.
+- Compressed files such as `users.csv.gz`, for all formats except Excel. A cut or
+  damaged file returns the rows before the damage, with an `UNREADABLE` issue.
+- `max_unpacked_bytes=` limits the size of a `.gz` file after unpacking. The default
+  is 1 GB, and `None` means no limit.
 
 ### Changed
 
 - `rows` holds the first list of a JSON or XML file. Before, it was the longest one.
 - SQL files: a renamed table or column keeps its old name, and the rename is reported
   as `SKIPPED`. Later rows still go to the same table and column.
+
+### Fixed
+
+- A file that was cut in the middle of a letter such as `é` could be read with the
+  wrong encoding, if everything was on one line.
 
 ## [0.2.0] - 2026-12-30
 

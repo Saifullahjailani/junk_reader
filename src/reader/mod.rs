@@ -3,6 +3,7 @@ mod csv;
 mod error;
 mod excel;
 mod file_kind;
+mod input;
 mod jsonl;
 mod one_table;
 mod sql;
@@ -13,6 +14,7 @@ mod xml;
 pub use csv::CsvReader;
 pub use error::ReadError;
 pub use excel::ExcelReader;
+pub use input::inner_path;
 pub use jsonl::{JsonReader, JsonlReader};
 pub use sql::SqlReader;
 pub use traits::{Parser, Reader};
@@ -21,8 +23,8 @@ pub use xml::XmlReader;
 use crate::primitives::Source;
 
 pub fn open(source: &Source) -> Result<Box<dyn Parser>, ReadError> {
-    let ext = source
-        .path
+    let path = inner_path(&source.path);
+    let ext = path
         .extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or_default()

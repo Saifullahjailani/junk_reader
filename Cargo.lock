@@ -252,6 +252,7 @@ dependencies = [
  "calamine",
  "chardetng",
  "encoding_rs",
+ "flate2",
  "pyo3",
  "serde_json",
 ]

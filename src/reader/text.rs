@@ -1,20 +1,19 @@
 use std::{
     borrow::Cow,
     collections::VecDeque,
-    fs::File,
     io::{self, BufRead, BufReader, Read},
-    path::Path,
     sync::Arc,
 };
 
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{CoderResult, Decoder, Encoding, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252};
 
-use crate::primitives::{Issue, IssueType, Pointer};
+use crate::primitives::{Issue, IssueType, Pointer, Source};
 
 use super::{
     ReadError,
     file_kind::{Format, binary_kind, text_kind},
+    input::{Damage, Input, open_file},
     sql::encoding::{BinaryValues, declared},
 };
 
@@ -45,11 +44,17 @@ pub struct TextReader {
     line_end: u8,
     piece: u64, // the longest text that is read at once
     inside_line: bool,
+    damage: Damage,
 }
 
 impl TextReader {
     /// Detects the encoding when `encoding` is `None`.
-    pub fn open(path: &Path, encoding: Option<&str>, format: Format) -> Result<Self, ReadError> {
+    pub fn open(
+        source: &Source,
+        encoding: Option<&str>,
+        format: Format,
+    ) -> Result<Self, ReadError> {
+        let path = &source.path;
         let chosen = match encoding {
             Some(name) => Some(
                 Encoding::for_label(name.as_bytes())
@@ -60,7 +65,8 @@ impl TextReader {
 
         let with_path =
             |error: io::Error| io::Error::new(error.kind(), format!("{error}: {}", path.display()));
-        let file = File::open(path).map_err(with_path)?;
+        let (file, damage) =
+            open_file(path, source.options.max_unpacked_bytes).map_err(with_path)?;
         let mut file = BufReader::with_capacity(SAMPLE_BYTES, file);
         let sample = file.fill_buf().map_err(with_path)?;
 
@@ -138,11 +144,19 @@ impl TextReader {
                 PIECE_BYTES
             },
             inside_line: false,
+            damage,
         })
     }
 
     pub fn encoding(&self) -> &'static str {
         self.encoding.name()
+    }
+
+    /// The last line and what was wrong, when a .gz file could not be unpacked
+    /// to its end.
+    pub fn damage(&self) -> Option<(usize, &str)> {
+        let damage = self.damage.get()?;
+        Some((self.line.max(1), damage))
     }
 
     /// Says that the encoding of the whole file is a guess.
@@ -295,6 +309,15 @@ impl TextReader {
             Ok(text) => (text, None),
             Err(error) => {
                 let bytes = error.as_bytes();
+                // The file was cut in the middle of the last letter. The other
+                // letters show that the text is UTF-8.
+                let place = error.utf8_error();
+                let is_cut = place.error_len().is_none();
+                if is_utf8 && is_cut && !bytes[..place.valid_up_to()].is_ascii() {
+                    let problem = "replaced unreadable characters".to_string();
+                    let text = String::from_utf8_lossy(bytes).into_owned();
+                    return (text, Some(problem));
+                }
                 if self.binary_values.is_some()
                     && let Some(text) = mostly_utf8(bytes)
                 {
@@ -390,7 +413,7 @@ fn detect(sample: &[u8]) -> Option<&'static Encoding> {
 
 /// Converts a whole file to UTF-8 while it is being read.
 struct Transcoder {
-    input: BufReader<File>,
+    input: BufReader<Input>,
     decoder: Decoder,
     done: bool,
 }

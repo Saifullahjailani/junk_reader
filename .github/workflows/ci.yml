@@ -162,7 +162,7 @@ jobs:
         with:
           name: dist-linux-x86_64
           path: dist/
-      - run: uv run --isolated --no-project --with "$(ls dist/*.whl)" --with pytest --with "psycopg[binary]" --with "pymysql[rsa]" pytest -q tests/test_remote.py tests/test_remote_mysql.py
+      - run: uv run --isolated --no-project --with "$(ls dist/*.whl)" --with pytest --with "psycopg[binary]" --with "pymysql[rsa]" pytest -q tests/test_remote.py tests/test_remote_mysql.py tests/test_remote_write.py
         env:
           JUNK_POSTGRES_URL: postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable
           JUNK_MYSQL_URL: mysql://root:test@127.0.0.1:3306?sslmode=disable

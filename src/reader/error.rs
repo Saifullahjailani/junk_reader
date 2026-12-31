@@ -18,6 +18,7 @@ pub enum ReadError {
     /// A .gz file is larger than the limit after unpacking.
     TooLarge(String),
     Excel(String),
+    Vortex(String),
     /// What a server said, never with the URL, because that holds the password.
     Remote(String),
     /// The URL starts with something else than the servers we know.
@@ -60,6 +61,7 @@ impl fmt::Display for ReadError {
                 write!(f, "cannot read this certificate file: {error}: {path}")
             }
             Self::Remote(error) => write!(f, "cannot read from the server: {error}"),
+            Self::Vortex(error) => write!(f, "cannot read this Vortex file: {error}"),
             Self::Excel(error) => write!(f, "cannot read this Excel file: {error}"),
             Self::NoSheet { name, sheets } => {
                 let sheets = sheets.join(", ");

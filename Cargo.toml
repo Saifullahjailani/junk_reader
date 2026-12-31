@@ -16,11 +16,20 @@ default = ["extension-module"]
 # On Linux and Windows, run the tests without it: cargo test --no-default-features
 extension-module = ["pyo3/extension-module"]
 
+[profile.release]
+# The names of all functions would add 15 MB.
+strip = true
+
 [dependencies]
+arrow-array = { version = "60.3", features = ["jiff"] }
+arrow-cast = "60.3"
+arrow-schema = "60.3"
+arrow-select = "60.3"
 calamine = "0.41.0"
 chardetng = "1.0.0"
 encoding_rs = "0.8.44"
 flate2 = { version = "1.2.0", default-features = false, features = ["zlib-rs"] }
+futures = { version = "0.3.34", default-features = false, features = ["std"] }
 mysql_common = { version = "0.38.2", default-features = false, features = ["client_ed25519", "client_parsec"] }
 postgres = "0.19.15"
 # "abi3-py39" tells pyo3 (and maturin) to build using the stable ABI with minimum Python version 3.9
@@ -28,6 +37,7 @@ pyo3 = { version = "0.28.2", features = ["abi3-py39"] }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 socket2 = "0.6.7"
 tokio-postgres-rustls = "0.14.0"
+vortex = { version = "0.99", default-features = false, features = ["files", "smol", "zstd"] }
 webpki-roots = "1.0.12"
 
 [dev-dependencies]

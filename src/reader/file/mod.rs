@@ -8,6 +8,7 @@ mod one_table;
 mod sql;
 mod text;
 mod traits;
+mod vortex;
 mod xml;
 
 pub use csv::CsvReader;
@@ -17,6 +18,7 @@ pub use input::inner_path;
 pub use jsonl::{JsonReader, JsonlReader};
 pub use sql::SqlReader;
 pub use traits::{Parser, Reader};
+pub use vortex::VortexReader;
 pub use xml::XmlReader;
 
 use crate::primitives::Source;
@@ -37,6 +39,7 @@ pub fn open(source: &Source) -> Result<Box<dyn Parser>, ReadError> {
         Box::new(XmlReader),
         Box::new(ExcelReader),
         Box::new(SqlReader),
+        Box::new(VortexReader),
     ];
 
     for reader in readers {

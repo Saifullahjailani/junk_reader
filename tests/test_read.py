@@ -1,9 +1,13 @@
 import dataclasses
 import gzip
 import json
+import os
+import subprocess
+import sys
 import threading
 import time
 import zipfile
+from pathlib import Path
 from xml.sax.saxutils import escape
 
 import pytest
@@ -1950,3 +1954,88 @@ def test_the_content_decides_if_a_file_is_packed(tmp_path):
     plain.write_bytes(b"id,name\n1,ali\n")
 
     assert junk_reader.read(packed).rows == junk_reader.read(plain).rows == [["1", "ali"]]
+
+
+# Written with the official Python library, one column for each kind of value.
+VORTEX_FILE = Path(__file__).parent / "data" / "types.vortex"
+
+
+def test_vortex():
+    result = junk_reader.read(VORTEX_FILE)
+
+    assert result.tables[0].name == "types"
+    first, second, third = (dict(zip(result.columns, row)) for row in result.rows)
+    assert first == {
+        "id": "1",
+        "name": "é😀",
+        "ok": "true",
+        "price": "1.50",
+        "f": "1.5",
+        "f32": "0.1",
+        "u": "18446744073709551615",
+        "born": "2020-01-02",
+        "at": "2020-01-02 03:04:05.678",
+        "tz": "2020-01-02 04:04:05.678+01:00",
+        "time": "01:02:03",
+        "raw": "\\x00ff",
+        "tags": '["a", "q\\"\\n"]',
+        "person": '{"a": 1, "b": {"c": 2.10}}',
+        "none": None,
+        "dates": '["2020-01-02", null]',
+        "cat": "x",
+    }
+    assert second["name"] is None
+    assert second["raw"] == "\\x"
+    assert second["tags"] == "[]"
+    assert second["person"] == '{"a": null, "b": null}'
+    assert [name for name, value in third.items() if value] == ["id", "f", "cat"]
+    assert result.settings == Settings(encoding="UTF-8")
+    assert result.issues == []
+
+
+def test_vortex_in_batches():
+    reader = junk_reader.RowReader(VORTEX_FILE, batch_size=2)
+
+    assert [[row[0] for row in batch] for batch in reader] == [["1", "2"], ["3"]]
+
+
+def test_vortex_in_gzip(tmp_path):
+    path = tmp_path / "types.vortex.gz"
+    path.write_bytes(gzip.compress(VORTEX_FILE.read_bytes()))
+
+    assert junk_reader.read(path).rows == junk_reader.read(VORTEX_FILE).rows
+    with pytest.raises(ValueError, match="max_unpacked_bytes"):
+        junk_reader.read(path, max_unpacked_bytes=1000)
+
+    path.write_bytes(path.read_bytes()[:-2000])
+    with pytest.raises(ValueError, match="cut or damaged"):
+        junk_reader.read(path)
+
+
+def test_vortex_with_a_wrong_name(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_bytes(VORTEX_FILE.read_bytes())
+    with pytest.raises(ValueError, match="a Vortex file"):
+        junk_reader.read(path)
+
+    path = tmp_path / "users.vortex"
+    path.write_text("id,name\n1,ali\n")
+    with pytest.raises(ValueError, match="another kind of file"):
+        junk_reader.read(path)
+    with pytest.raises(FileNotFoundError):
+        junk_reader.read(tmp_path / "missing.vortex")
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_vortex_after_fork():
+    junk_reader.read(VORTEX_FILE)
+    code = (
+        "import os, sys, junk_reader\n"
+        "reader = junk_reader.RowReader(sys.argv[1], batch_size=1)\n"
+        "next(reader)\n"
+        "child = os.fork()\n"
+        "rows = len(list(reader)) + len(junk_reader.read(sys.argv[1]).rows)\n"
+        "if child == 0: os._exit(rows)\n"
+        "assert (os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), rows) == (5, 5)\n"
+    )
+    subprocess.run([sys.executable, "-c", code, VORTEX_FILE], check=True, timeout=30)

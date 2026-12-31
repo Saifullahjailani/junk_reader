@@ -11,6 +11,8 @@ What is in junk-reader. The format follows
 - JSON and XML files return all their lists, each as a table. A list inside a row
   stays in its row, as JSON text.
 - `table=` also picks one list from a JSON or XML file.
+- Vortex files (`.vortex` and `.vtx`), read in batches. Damaged parts are skipped and
+  reported, and the other rows are returned.
 - Compressed files such as `users.csv.gz`, for all formats except Excel. A cut or
   damaged file returns the rows before the damage, with an `UNREADABLE` issue.
 - `max_unpacked_bytes=` limits the size of a `.gz` file after unpacking. The default

@@ -1,6 +1,6 @@
 # junk-reader
 
-Read messy data files in Python without cleaning them first. junk-reader opens CSV, Excel, JSON, JSON Lines, XML and SQL files, returns clean rows, and tells you what it fixed.
+Read messy data files in Python without cleaning them first. junk-reader opens CSV, Excel, JSON, JSON Lines, XML, SQL and Vortex files, returns clean rows, and tells you what it fixed.
 
 ```python
 import junk_reader
@@ -190,6 +190,7 @@ The format is chosen by the file ending, and all formats use the same two functi
 | [JSON](#json) | `.json` | one for each list of objects |
 | [JSON Lines](#json-lines) | `.jsonl`, `.ndjson` | one |
 | [XML](#xml) | `.xml` | one for each list of rows |
+| [Vortex](#vortex) | `.vortex`, `.vtx` | one |
 
 All of them except Excel can also be [compressed](#compressed-files), such as `users.csv.gz`.
 
@@ -353,6 +354,23 @@ result.settings.list_name
 - The encoding in the first line, such as `encoding="windows-1251"`, is used. Otherwise it is detected.
 - New columns go at the end, like in JSON Lines. The options `delimiter`, `quote`, `has_header` and `comment` have no effect.
 
+### Vortex
+
+[Vortex](https://vortex.dev) files hold packed columns, like Parquet. They are read in batches, with the official library, which is already inside junk-reader:
+
+```python
+result = junk_reader.read("users.vortex")
+```
+
+- **Values are text**, like in the other formats: dates look like `2025-10-13` or `2025-10-13 12:00:00`, and bytes look like `\x00ff`.
+- **Lists and objects become JSON text**, in one column.
+- `NULL` and empty text both become `None`.
+- The first row is line 1. A row where everything is `NULL` is skipped and reported as `BLANK`.
+- **Damaged parts are skipped**, and reported as `UNREADABLE` with the numbers of the missing rows. The rows around them are returned. A file that was cut raises a `ValueError`, because the list of the columns is at its end.
+- Vortex has no checksums, so some damage cannot be noticed, and gives wrong values.
+- A `.vortex.gz` file is unpacked into memory first. Vortex files are already small, so there is no need to compress them.
+- The options `encoding`, `delimiter`, `quote`, `has_header` and `comment` have no effect.
+
 ### Compressed files
 
 Add `.gz` to the file ending, and the file is unpacked while it is read. This example makes such a file first:
@@ -411,7 +429,7 @@ Both `read` and `RowReader` accept these. Settings that you leave as `None` are 
 | `QUOTES` | a quote was never closed, there is text after a closing quote, or whole lines are in quotes like `"1,ali"` | keeps the quote or the text, or removes the quotes around the lines |
 | `HIDDEN` | a value or column name has characters that nobody can see, such as a zero-width space | removes them, and turns special spaces into normal ones |
 | `BROKEN` | a row is not valid JSON, XML or SQL | repairs it and keeps what it can, and `fix` says how |
-| `UNREADABLE` | the rest of an Excel sheet or a `.gz` file is broken | returns the rows before it |
+| `UNREADABLE` | the rest of an Excel sheet or a `.gz` file is broken, or a part of a Vortex file | returns the other rows |
 | `ENCODING` | some text is not in the expected encoding | finds the most likely older encoding for it, or replaces the unreadable characters if you chose the encoding |
 
 ## Errors
@@ -439,7 +457,7 @@ An empty CSV file is not an error. It gives no columns and no rows.
 
 - Detection is a guess from the start of the file. Check `settings`, and pass the option yourself if a guess is wrong.
 - PDF files, images and web pages, and files that do not fit their extension, such as a `.csv` file that holds Excel, JSON or XML data, raise a `ValueError` that names what was found. The check looks at the start of the file, so an unusual file type can still slip through.
-- `max_unpacked_bytes` does not cover Excel files. They are compressed inside, so a small one can also need a lot of memory.
+- `max_unpacked_bytes` does not cover Excel and Vortex files. They are compressed inside, so a small one can also need a lot of memory.
 - Older encodings, such as Windows-1251 for Russian, are a guess based on the letters. With only a few words it can be wrong, so pass `encoding` if you know it.
 - A header is found by comparing the first row with the rows below it. When a file has only words, there may be nothing to compare, and the first row is treated as the header. Pass `has_header=False` if it is not.
 

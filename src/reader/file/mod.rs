@@ -1,3 +1,4 @@
+mod arrow;
 mod columns;
 mod csv;
 mod excel;
@@ -5,6 +6,7 @@ mod file_kind;
 mod input;
 mod jsonl;
 mod one_table;
+mod parquet;
 mod sql;
 mod text;
 mod traits;
@@ -16,6 +18,7 @@ pub use excel::ExcelReader;
 pub use file_kind::Format;
 pub use input::inner_path;
 pub use jsonl::{JsonReader, JsonlReader};
+pub use parquet::ParquetReader;
 pub use sql::SqlReader;
 pub use traits::{Parser, Reader};
 pub use vortex::VortexReader;
@@ -39,6 +42,7 @@ pub fn open(source: &Source) -> Result<Box<dyn Parser>, ReadError> {
         Box::new(XmlReader),
         Box::new(ExcelReader),
         Box::new(SqlReader),
+        Box::new(ParquetReader),
         Box::new(VortexReader),
     ];
 

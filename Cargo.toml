@@ -25,12 +25,14 @@ arrow-array = { version = "60.3", features = ["jiff"] }
 arrow-cast = "60.3"
 arrow-schema = "60.3"
 arrow-select = "60.3"
+bytes = "1.12.2"
 calamine = "0.41.0"
 chardetng = "1.0.0"
 encoding_rs = "0.8.44"
 flate2 = { version = "1.2.0", default-features = false, features = ["zlib-rs"] }
 futures = { version = "0.3.34", default-features = false, features = ["std"] }
 mysql_common = { version = "0.38.2", default-features = false, features = ["client_ed25519", "client_parsec"] }
+parquet = { version = "60.3", default-features = false, features = ["arrow", "snap", "brotli", "flate2-zlib-rs", "lz4", "zstd", "crc", "arrow_canonical_extension_types"] }
 postgres = "0.19.15"
 # "abi3-py39" tells pyo3 (and maturin) to build using the stable ABI with minimum Python version 3.9
 pyo3 = { version = "0.28.2", features = ["abi3-py39"] }

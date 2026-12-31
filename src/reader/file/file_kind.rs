@@ -25,7 +25,7 @@ impl fmt::Display for Format {
 }
 
 /// The first bytes that name a file type. None of them can start a text file.
-const SIGNATURES: [(&[u8], &str); 13] = [
+const SIGNATURES: [(&[u8], &str); 14] = [
     (b"PK\x03\x04", "an Excel or zip file"),
     (b"\xD0\xCF\x11\xE0", "an old Excel or Word file"),
     (b"%PDF-", "a PDF file"),
@@ -37,6 +37,8 @@ const SIGNATURES: [(&[u8], &str); 13] = [
     (b"\x1F\x8B", "a compressed file"),
     (b"7z\xBC\xAF\x27\x1C", "a compressed file"),
     (b"SQLite format 3\0", "a database"),
+    // Without the last byte, it could be a column name.
+    (b"PAR1\x15", "a Parquet file"),
     (b"VTXF", "a Vortex file"),
     (
         b"PGDMP",

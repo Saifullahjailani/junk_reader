@@ -1958,6 +1958,8 @@ def test_the_content_decides_if_a_file_is_packed(tmp_path):
 
 # Written with the official Python library, one column for each kind of value.
 VORTEX_FILE = Path(__file__).parent / "data" / "types.vortex"
+# Written with pyarrow, with the same values as the Vortex file and four more columns.
+PARQUET_FILE = Path(__file__).parent / "data" / "types.parquet"
 
 
 def test_vortex():
@@ -1993,21 +1995,26 @@ def test_vortex():
     assert result.issues == []
 
 
-def test_vortex_in_batches():
-    reader = junk_reader.RowReader(VORTEX_FILE, batch_size=2)
+PACKED_FILES = pytest.mark.parametrize("file", [VORTEX_FILE, PARQUET_FILE])
+
+
+@PACKED_FILES
+def test_packed_columns_in_batches(file):
+    reader = junk_reader.RowReader(file, batch_size=2)
 
     assert [[row[0] for row in batch] for batch in reader] == [["1", "2"], ["3"]]
 
 
-def test_vortex_in_gzip(tmp_path):
-    path = tmp_path / "types.vortex.gz"
-    path.write_bytes(gzip.compress(VORTEX_FILE.read_bytes()))
+@PACKED_FILES
+def test_packed_columns_in_gzip(tmp_path, file):
+    path = tmp_path / (file.name + ".gz")
+    path.write_bytes(gzip.compress(file.read_bytes()))
 
-    assert junk_reader.read(path).rows == junk_reader.read(VORTEX_FILE).rows
+    assert junk_reader.read(path).rows == junk_reader.read(file).rows
     with pytest.raises(ValueError, match="max_unpacked_bytes"):
         junk_reader.read(path, max_unpacked_bytes=1000)
 
-    path.write_bytes(path.read_bytes()[:-2000])
+    path.write_bytes(path.read_bytes()[:-500])
     with pytest.raises(ValueError, match="cut or damaged"):
         junk_reader.read(path)
 
@@ -2027,8 +2034,9 @@ def test_vortex_with_a_wrong_name(tmp_path):
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
-def test_vortex_after_fork():
-    junk_reader.read(VORTEX_FILE)
+@PACKED_FILES
+def test_packed_columns_after_fork(file):
+    junk_reader.read(file)
     code = (
         "import os, sys, junk_reader\n"
         "reader = junk_reader.RowReader(sys.argv[1], batch_size=1)\n"
@@ -2038,4 +2046,46 @@ def test_vortex_after_fork():
         "if child == 0: os._exit(rows)\n"
         "assert (os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), rows) == (5, 5)\n"
     )
-    subprocess.run([sys.executable, "-c", code, VORTEX_FILE], check=True, timeout=30)
+    subprocess.run([sys.executable, "-c", code, file], check=True, timeout=30)
+
+
+
+def test_parquet():
+    result = junk_reader.read(PARQUET_FILE)
+    vortex = junk_reader.read(VORTEX_FILE)
+
+    count = len(vortex.columns)
+    assert result.columns == [*vortex.columns, "map", "uid", "nano", "span"]
+    assert [row[:count] for row in result.rows] == vortex.rows
+    assert [row[count:] for row in result.rows] == [
+        [
+            '[{"key": "k", "value": 1}]',
+            "00010203-0405-0607-0809-0a0b0c0d0e0f",
+            "1970-01-01 00:00:00.000000001",
+            "PT86405S",
+        ],
+        ["[]", "00000000-0000-0000-0000-000000000000", "1970-01-01 00:00:00", "P0D"],
+        [None, None, None, None],
+    ]
+    assert result.settings == Settings(encoding="UTF-8")
+    assert result.issues == []
+
+
+def test_old_times_in_parquet():
+    result = junk_reader.read(PARQUET_FILE.with_name("old_times.parquet"))
+
+    assert [row[0] for row in result.rows] == [
+        "0001-01-01 00:00:00",
+        "2020-01-02 03:04:05.678",
+        "9999-12-31 23:59:59",
+    ]
+
+
+def test_parquet_with_a_wrong_name(tmp_path):
+    path = tmp_path / "users.csv"
+    path.write_bytes(PARQUET_FILE.read_bytes())
+    with pytest.raises(ValueError, match="a Parquet file"):
+        junk_reader.read(path)
+
+    path.write_text("PAR1,PAR2\n1,2\n")
+    assert junk_reader.read(path).columns == ["PAR1", "PAR2"]

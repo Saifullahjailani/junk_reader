@@ -1,7 +1,7 @@
 [project]
 name = "junk-reader"
 version = "0.2.0"
-description = "Read messy CSV, Excel, JSON, XML, SQL and Vortex files as clean rows, and see what was fixed"
+description = "Read messy CSV, Excel, JSON, XML, SQL, Parquet and Vortex files as clean rows, and see what was fixed"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -9,7 +9,7 @@ authors = [
     { name = "Saifullah Jailani", email = "sjailani@berkeley.edu" }
 ]
 requires-python = ">=3.12"
-keywords = ["csv", "excel", "json", "xml", "sql", "vortex", "dump", "etl", "data-cleaning", "streaming", "encoding"]
+keywords = ["csv", "excel", "json", "xml", "sql", "parquet", "vortex", "dump", "etl", "data-cleaning", "streaming", "encoding"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",

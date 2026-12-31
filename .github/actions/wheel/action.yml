@@ -1,0 +1,28 @@
+name: Wheel
+description: Builds the wheel for one system, and saves it for the tests and the release
+
+inputs:
+  name:
+    description: The name of the system, such as linux-x86_64
+    required: true
+  target:
+    description: The processor to build for
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.12"
+    - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+      with:
+        target: ${{ inputs.target }}
+        args: --release --locked --out dist
+        manylinux: auto
+        rust-toolchain: stable
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: dist-${{ inputs.name }}
+        path: dist/
+        if-no-files-found: error
